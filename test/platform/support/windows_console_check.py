@@ -36,7 +36,7 @@ def console_modes():
 def read_json(path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, PermissionError, json.JSONDecodeError):
+    except (FileNotFoundError, PermissionError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -53,30 +53,36 @@ def restore_console_modes(modes):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def run_child(shell, probe):
-    before = console_modes()
+def mix_command(shell, arguments):
     mix = shutil.which("mix")
     assert mix, "mix executable was not found"
-    def command(arguments):
-        args = [mix, "run", "--no-compile", *arguments]
-        if shell == "cmd":
-            return [os.environ["COMSPEC"], "/d", "/s", "/c", subprocess.list2cmdline(args)]
-        bash = Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"
-        unix_mix = Path(mix).with_suffix("")
-        assert bash.is_file() and unix_mix.is_file(), "Git Bash or the Mix shell script is absent"
-        args[0] = unix_mix.as_posix()
-        return [str(bash), "--noprofile", "--norc", "-c", "exec " + shlex.join(args)]
+    args = [mix, "run", "--no-compile", *arguments]
+    if shell == "cmd":
+        return [os.environ["COMSPEC"], "/d", "/s", "/c", subprocess.list2cmdline(args)]
+
+    bash = Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"
+    unix_mix = Path(mix).with_suffix("")
+    assert bash.is_file() and unix_mix.is_file(), "Git Bash or the Mix shell script is absent"
+    args[0] = unix_mix.as_posix()
+    return [str(bash), "--noprofile", "--norc", "-c", "exec " + shlex.join(args)]
+
+
+def run_child(shell, probe):
+    before = console_modes()
+    env = os.environ.copy()
+    if shell == "git-bash":
+        env["MSYSTEM"] = "MINGW64"
 
     # Compare with the same VM and shell without a TermUI runtime. OTP can
     # change a console flag during VM startup even when no application opens it.
-    baseline = subprocess.run(command(["-e", ":ok"]), timeout=90, check=False)
+    baseline = subprocess.run(mix_command(shell, ["-e", ":ok"]), env=env, timeout=90, check=False)
     baseline_after = console_modes()
     assert baseline.returncode == 0, baseline.returncode
     restore_console_modes(before)
     assert console_modes() == before
 
     probe_path = Path(__file__).with_name(f"{probe}.exs").resolve()
-    result = subprocess.run(command([str(probe_path)]), timeout=90, check=False)
+    result = subprocess.run(mix_command(shell, [str(probe_path)]), env=env, timeout=90, check=False)
     after = console_modes()
     record = {"exit_code": result.returncode, "before": before, "vm_baseline": baseline_after, "after": after}
     Path(os.environ["TERM_UI_CONSOLE_PROGRESS"] + ".console").write_text(json.dumps(record), encoding="utf-8")
@@ -235,6 +241,31 @@ def check_native_controls(directory):
         console.close()
 
 
+def check_git_bash_without_console(directory):
+    # Exercise the Windows pipe handles that native programs see in Mintty
+    # when its ConPTY bridge is disabled.
+    probe = Path(__file__).with_name("windows_console_probe.exs").resolve().as_posix()
+    for backend in ("auto", "raw", "tty"):
+        result = subprocess.run(
+            mix_command("git-bash", [probe]),
+            env=dict(
+                os.environ,
+                MSYSTEM="MINGW64",
+                TERM_UI_CONSOLE_BACKEND=backend,
+                TERM_UI_CONSOLE_PROGRESS=str(Path(directory) / f"git-bash-pipes-{backend}.json"),
+            ),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode != 0, result
+        assert b"windows_console_required" in result.stderr, result.stderr
+        assert b"Enable ConPTY in Git Bash Mintty" in result.stderr, result.stderr
+        assert b"\x1b" not in result.stdout, result.stdout
+        print(f"PASS git-bash/{backend} without a console: plain startup error and no screen output")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--child", nargs=2, metavar=("SHELL", "PROBE"))
@@ -244,6 +275,7 @@ def main():
         run_child(*options.child)
         return
     with tempfile.TemporaryDirectory(prefix="term-ui-conpty-") as directory:
+        check_git_bash_without_console(directory)
         for shell in ("cmd", "git-bash"):
             check_application(shell, "tty", directory)
             if os.environ.get("TERM_UI_TTY_NIF") != "disabled":
