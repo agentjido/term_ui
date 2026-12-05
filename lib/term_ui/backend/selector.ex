@@ -177,6 +177,26 @@ defmodule TermUI.Backend.Selector do
     {:explicit, module, []}
   end
 
+  @doc false
+  @spec check_windows_console(term()) :: :ok | {:error, {:windows_console_required, String.t()}}
+  def check_windows_console({backend, _opts}), do: check_windows_console(backend)
+
+  def check_windows_console(backend)
+      when backend in [:auto, :raw, :tty, TermUI.Backend.Raw, TermUI.Backend.TTY] do
+    with {:win32, _} <- :os.type(),
+         msystem when is_binary(msystem) and msystem != "" <- System.get_env("MSYSTEM"),
+         io_opts when is_list(io_opts) <- :io.getopts(),
+         true <- Keyword.get(io_opts, :stdin) == false or Keyword.get(io_opts, :terminal) == false do
+      {:error,
+       {:windows_console_required,
+        "Enable ConPTY in Git Bash Mintty or open Git Bash in Windows Terminal."}}
+    else
+      _other -> :ok
+    end
+  end
+
+  def check_windows_console(_backend), do: :ok
+
   # Private implementation functions
 
   @doc false

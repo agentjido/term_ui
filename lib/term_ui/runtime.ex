@@ -320,12 +320,18 @@ defmodule TermUI.Runtime do
 
   @impl true
   def init(opts) do
+    opts = Config.merge_options(opts)
+    backend = if Keyword.get(opts, :skip_terminal, false), do: :skip, else: opts[:backend]
+
+    case Selector.check_windows_console(backend) do
+      :ok -> init_runtime(opts)
+      {:error, reason} -> {:stop, reason}
+    end
+  end
+
+  defp init_runtime(opts) do
     # Trap exits to ensure terminate/2 is called even on crashes
     Process.flag(:trap_exit, true)
-
-    # Merge runtime options with application configuration
-    # Runtime options take precedence over config
-    opts = Config.merge_options(opts)
 
     # Component callbacks run in this process rather than in the IEx evaluator
     # that started us. Preserve the caller's mode for TermUI.iex_mode?/0.
@@ -391,7 +397,7 @@ defmodule TermUI.Runtime do
 
     register_runtime_signal_handler(backend_mode)
 
-    if terminal_backend_mode?(backend_mode), do: schedule_size_check()
+    _ = if terminal_backend_mode?(backend_mode), do: schedule_size_check()
 
     # Schedule first render
     schedule_render(render_interval)

@@ -115,8 +115,8 @@ defmodule TermUI.Test.WindowsConsoleProbe do
         current = snapshot(runtime, backend) || previous
 
         if current != previous do
-          File.write!(progress <> ".tmp", Jason.encode!(current))
-          File.rename!(progress <> ".tmp", progress)
+          # The Windows reader may have the progress file open. It retries partial JSON.
+          File.write!(progress, Jason.encode!(current))
         end
 
         loop(runtime, reference, readers, owners, progress, backend, current)

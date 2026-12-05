@@ -136,8 +136,11 @@ and buffer state. The channel host sends `{:ssh_input, event}` and
 - Linux and macOS Unix terminals are the supported local targets.
 - WSL uses Unix paths with mouse disabled; verify the specific deployment
   terminal.
-- Native Windows support is experimental. TermUI does not configure Win32
-  console modes or implement native Raw input and resize handling.
+- Native Windows consoles support TTY and Raw. Raw requires OTP 28 or later
+  and the Windows build tools below. Git Bash in Mintty needs ConPTY to give
+  native Windows Erlang a console. Set `ConPTY=true` in the Mintty configuration or open a Git Bash profile in
+  Windows Terminal. With pipe-only Mintty input and
+  output, startup returns `:windows_console_required` before drawing a frame.
 
 ## Cleanup
 
