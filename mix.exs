@@ -103,7 +103,7 @@ defmodule TermUI.MixProject do
       {:gen_stage, "~> 1.2"},
 
       # Markdown processing
-      {:mdex, "~> 0.14"},
+      {:mdex, "~> 0.15"},
 
       # Syntax highlighting for code blocks
       {:makeup, "~> 1.1"},
