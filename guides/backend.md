@@ -191,6 +191,11 @@ include a compiled DLL. If the tools are absent, `auto` skips the native
 build and automatic backend selection uses TTY. An explicit Raw selection
 still reports that raw mode is unavailable.
 
+Git Bash in Mintty needs ConPTY to give native Windows Erlang a console.
+Set `ConPTY=true` in the Mintty configuration or open a Git Bash profile in
+Windows Terminal. With pipe-only Mintty input and output, local startup returns
+`:windows_console_required` before drawing a frame.
+
 Size polling uses a 200 ms interval when direct terminal or environment size
 checks are available. It uses a 1 second interval when detection must start
 `stty`. Set `backend_opts: [size_poll_interval: milliseconds]` to use an

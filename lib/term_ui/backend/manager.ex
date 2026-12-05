@@ -84,6 +84,7 @@ defmodule TermUI.Backend.Manager do
     opts = Keyword.put_new(opts, :runtime, owner)
 
     with {:ok, requested_size_poll_interval} <- parse_size_poll_interval(opts),
+         :ok <- Selector.check_windows_console(spec),
          {:ok, backend, backend_state} <- open_backend(spec, opts),
          {:ok, size} <- query_size(backend, backend_state),
          {:ok, capabilities} <- query_capabilities(backend, backend_state) do
