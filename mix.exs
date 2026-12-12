@@ -130,7 +130,7 @@ defmodule TermUI.MixProject do
       {:mdex, "~> 0.15.0"},
 
       # Public boundary data schemas and struct definitions
-      {:zoi, "~> 0.19.0"},
+      {:zoi, "~> 0.19.0 or ~> 0.20.0"},
 
       # Native terminal control for OTP 28 and OTP 29
       {:elixir_make, "~> 0.9", runtime: false},
