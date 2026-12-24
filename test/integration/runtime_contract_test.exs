@@ -466,6 +466,7 @@ defmodule TermUI.RuntimeContractTest do
     Runtime.shutdown(runtime)
   end
 
+  @tag requirement: "async worker exits stay out of handle_info"
   test "async worker exit signals stay out of the application handle_info/2" do
     for function <- [fn -> :completed end, fn -> raise "async failed" end] do
       runtime = start_async_app(function)
@@ -485,6 +486,7 @@ defmodule TermUI.RuntimeContractTest do
     Runtime.shutdown(runtime)
   end
 
+  @tag requirement: "message, send, timer, and clipboard commands take effect"
   test "message, send, timer, and clipboard commands stay serialized" do
     assert {:ok, runtime} =
              Runtime.start_link(
@@ -636,6 +638,7 @@ defmodule TermUI.RuntimeContractTest do
     reference
   end
 
+  @tag requirement: "backend cleanup precedes application terminate"
   test "backend cleanup completes before application termination can block" do
     assert {:ok, runtime} =
              Runtime.start_link(
