@@ -1,0 +1,6 @@
+[
+  "guides/architecture.md",
+  "lib/term_ui/runtime.ex",
+  "lib/term_ui/backend.ex",
+  "lib/term_ui/widget.ex"
+]

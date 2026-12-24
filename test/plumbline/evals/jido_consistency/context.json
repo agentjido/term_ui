@@ -1,0 +1,6 @@
+[
+  "lib/term_ui/command.ex",
+  "lib/term_ui/backend.ex",
+  "lib/term_ui/widget.ex",
+  "lib/term_ui/elm.ex"
+]

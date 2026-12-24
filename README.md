@@ -92,9 +92,18 @@ an unmodified printable value passed as a special key.
 `view/1` must return one complete `TermUI.Frame`. A frame contains its size,
 cells, and optional cursor. The cursor is `{column, row}` and is one-based.
 
+`init/1`, `handle_info/2`, and `terminate/2` are optional. `use TermUI.Elm`
+defines them. Override `handle_info/2` to turn process messages sent to the
+runtime into state changes. It returns the same values as `update/2`.
+`terminate/2` receives the stop reason after backend cleanup.
+
 ## Effects
 
-`update/2` returns new state or `{new_state, commands}`. Commands are data:
+`update/2` returns new state, `{new_state, commands}`, or `:noreply` to keep
+the current state. The runtime reads any two-element tuple whose second element
+is a list as `{new_state, commands}`. If the state itself has that shape, such
+as `{:items, ["a"]}`, return `{state, []}`. The same rule applies to `init/1`.
+Commands are data:
 
 - `Command.message/1` queues an application message.
 - `Command.send/2` sends data to another process.
@@ -112,6 +121,10 @@ cells, and optional cursor. The cursor is `{column, row}` and is one-based.
 
 A widget is not a process. The parent application owns widget state. It sends
 events to the widget and composes the returned frame into its application frame.
+
+In the parent's `update/2`, pass the incoming event to the widget. In its
+`view/1`, place the widget frame on the application frame. `Frame.overlay/4`
+takes a one-based column, then a row.
 
 ```elixir
 list = TermUI.Widget.List.init(items: ["one", "two"])
@@ -175,10 +188,18 @@ public deterministic backend or inject another module that implements
 `TermUI.Backend`.
 
 ```elixir
-TermUI.start_link(Counter,
-  backend: {TermUI.Test.DeterministicBackend, owner: self(), size: {8, 40}}
-)
+{:ok, runtime} =
+  TermUI.start_link(Counter,
+    backend: {TermUI.Test.DeterministicBackend, owner: self(), size: {8, 40}}
+  )
+
+TermUI.Runtime.shutdown(runtime)
 ```
+
+Backend sizes use terminal order `{rows, columns}`, so this backend has 8 rows
+and 40 columns. Applications receive the same size as `{columns, rows}`.
+`TermUI.Runtime` also sends messages to a running application, forces a full
+redraw, and reports capabilities.
 
 `TermUI.Test.DeterministicBackend` captures complete frames and final shutdown
 state. It supports normalized event and resize injection without a terminal or

@@ -28,9 +28,11 @@ defmodule TermUI.Event do
     defstruct Zoi.Struct.struct_fields(@schema)
 
     @doc false
+    @spec schema() :: Zoi.schema()
     def schema, do: @schema
 
     @doc false
+    @spec new(atom() | String.t(), keyword()) :: t()
     def new(key, opts) when is_atom(key) or is_binary(key) do
       %__MODULE__{
         key: key,
@@ -51,9 +53,11 @@ defmodule TermUI.Event do
     defstruct Zoi.Struct.struct_fields(@schema)
 
     @doc false
+    @spec schema() :: Zoi.schema()
     def schema, do: @schema
 
     @doc false
+    @spec new(String.t(), keyword()) :: t()
     def new(text, opts) when is_binary(text) and text != "" do
       %__MODULE__{
         text: text,
@@ -73,9 +77,11 @@ defmodule TermUI.Event do
     defstruct Zoi.Struct.struct_fields(@schema)
 
     @doc false
+    @spec schema() :: Zoi.schema()
     def schema, do: @schema
 
     @doc false
+    @spec new(String.t(), keyword()) :: t()
     def new(content, opts) when is_binary(content) do
       %__MODULE__{
         content: content,
@@ -108,9 +114,11 @@ defmodule TermUI.Event do
     defstruct Zoi.Struct.struct_fields(@schema)
 
     @doc false
+    @spec schema() :: Zoi.schema()
     def schema, do: @schema
 
     @doc false
+    @spec new(action(), button(), non_neg_integer(), non_neg_integer(), keyword()) :: t()
     def new(action, button, x, y, opts)
         when action in [:press, :release, :move, :drag, :scroll_up, :scroll_down] and
                button in [:left, :middle, :right, nil] and is_integer(x) and x >= 0 and
@@ -138,9 +146,11 @@ defmodule TermUI.Event do
     defstruct Zoi.Struct.struct_fields(@schema)
 
     @doc false
+    @spec schema() :: Zoi.schema()
     def schema, do: @schema
 
     @doc false
+    @spec new(pos_integer(), pos_integer(), keyword()) :: t()
     def new(width, height, opts)
         when is_integer(width) and width > 0 and is_integer(height) and height > 0 do
       %__MODULE__{
@@ -162,9 +172,11 @@ defmodule TermUI.Event do
     defstruct Zoi.Struct.struct_fields(@schema)
 
     @doc false
+    @spec schema() :: Zoi.schema()
     def schema, do: @schema
 
     @doc false
+    @spec new(:gained | :lost, keyword()) :: t()
     def new(action, opts) when action in [:gained, :lost] do
       %__MODULE__{
         action: action,

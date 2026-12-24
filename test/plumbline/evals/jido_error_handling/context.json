@@ -1,0 +1,7 @@
+[
+  "README.md",
+  "lib/term_ui/app.ex",
+  "lib/term_ui/runtime.ex",
+  "lib/term_ui/command.ex",
+  "test/term_ui/app_test.exs"
+]

@@ -4,6 +4,15 @@ defmodule TermUI.Elm do
 
   One runtime owns one application state. `event_to_msg/2`, `update/2`, and
   `view/1` are pure. Effects are returned as `TermUI.Command` data.
+
+  `update/2` and `handle_info/2` return new state, `{new_state, commands}`, or
+  `:noreply` to keep the current state. `init/1` returns state or
+  `{state, commands}`. The runtime reads any two-element tuple whose second
+  element is a list as `{state, commands}`. Return `{state, []}` when the state
+  itself has that shape.
+
+  `use TermUI.Elm` defines the optional callbacks. `init/1` returns `%{}`,
+  `handle_info/2` returns `:noreply`, and `terminate/2` returns `:ok`.
   """
 
   alias TermUI.{Command, Event, Frame}

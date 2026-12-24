@@ -1,0 +1,6 @@
+[
+  "lib/term_ui/runtime.ex",
+  "test/integration/runtime_contract_test.exs",
+  "lib/term_ui/frame.ex",
+  "test/term_ui/frame_contract_test.exs"
+]

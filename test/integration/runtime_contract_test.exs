@@ -78,6 +78,10 @@ defmodule TermUI.RuntimeContractTest do
       {state, [Command.send(state.owner, {:async_complete, result})]}
     end
 
+    def handle_info(message, state) do
+      {state, [Command.send(state.owner, {:application_info, message})]}
+    end
+
     def view(_state), do: Frame.from_rows(["async"], 20, 2)
   end
 
@@ -462,6 +466,19 @@ defmodule TermUI.RuntimeContractTest do
     Runtime.shutdown(runtime)
   end
 
+  @tag requirement: "async worker exits stay out of handle_info"
+  test "async worker exit signals stay out of the application handle_info/2" do
+    for function <- [fn -> :completed end, fn -> raise "async failed" end] do
+      runtime = start_async_app(function)
+
+      assert_receive {:async_complete, _result}, 500
+      refute_receive {:application_info, _message}, 100
+      send(runtime, :external)
+      assert_receive {:application_info, :external}, 500
+      Runtime.shutdown(runtime)
+    end
+  end
+
   test "async commands map abnormal worker exits" do
     runtime = start_async_app(fn -> Process.exit(self(), :kill) end)
 
@@ -469,6 +486,7 @@ defmodule TermUI.RuntimeContractTest do
     Runtime.shutdown(runtime)
   end
 
+  @tag requirement: "message, send, timer, and clipboard commands take effect"
   test "message, send, timer, and clipboard commands stay serialized" do
     assert {:ok, runtime} =
              Runtime.start_link(
@@ -620,6 +638,7 @@ defmodule TermUI.RuntimeContractTest do
     reference
   end
 
+  @tag requirement: "backend cleanup precedes application terminate"
   test "backend cleanup completes before application termination can block" do
     assert {:ok, runtime} =
              Runtime.start_link(

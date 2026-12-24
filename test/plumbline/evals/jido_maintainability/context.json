@@ -1,0 +1,6 @@
+[
+  "guides/architecture.md",
+  "lib/term_ui/runtime.ex",
+  "lib/term_ui/command.ex",
+  "test/integration/runtime_contract_test.exs"
+]
