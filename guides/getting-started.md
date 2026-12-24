@@ -21,6 +21,28 @@ For an IEx session, run `iex -S mix` in the same directory, then call:
 IExCounter.App.run(backend: :tty)
 ```
 
+IEx already owns the terminal shell, so raw mode is not available there. The
+`:tty` backend runs inside IEx. Outside IEx, the default `:auto` selection
+tries raw mode first.
+
+## Use TermUI in your own project
+
+Add the Hex release to `mix.exs`, then run `mix deps.get`:
+
+```elixir
+def deps do
+  [
+    {:term_ui, "~> 2.0.0-rc.1"}
+  ]
+end
+```
+
+Put a module like the README `Counter` in `lib/`, then start it with
+`mix run -e 'TermUI.run(Counter)'`. On compile, TermUI builds its optional
+local TTY NIF when `make` and a C compiler are present. Without them, it uses
+the pure BEAM TTY fallback. Set `TERM_UI_TTY_NIF=disabled` to skip the native
+build. The README describes each `TERM_UI_TTY_NIF` setting.
+
 ## Follow one event
 
 Read [the counter source](https://github.com/agentjido/term_ui/blob/main/examples/iex_counter/lib/iex_counter/app.ex):

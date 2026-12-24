@@ -164,7 +164,6 @@ defmodule TermUI.Runtime do
       end
     else
       {:error, reason, state} -> {:stop, reason, %{state | stop_reason: reason}}
-      {:error, reason} -> {:stop, reason, %{state | stop_reason: reason}}
     end
   end
 
