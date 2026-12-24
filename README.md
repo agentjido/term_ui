@@ -199,7 +199,9 @@ TermUI.Runtime.shutdown(runtime)
 Backend sizes use terminal order `{rows, columns}`, so this backend has 8 rows
 and 40 columns. Applications receive the same size as `{columns, rows}`.
 `TermUI.Runtime` also sends messages to a running application, forces a full
-redraw, and reports capabilities.
+redraw, and reports capabilities. `TermUI.Runtime.info/1` returns the
+application state, dimensions, and render count. `TermUI.Runtime.shutdown/2`
+stops with a reason, like `Command.shutdown/1`.
 
 `TermUI.Test.DeterministicBackend` captures complete frames and final shutdown
 state. It supports normalized event and resize injection without a terminal or

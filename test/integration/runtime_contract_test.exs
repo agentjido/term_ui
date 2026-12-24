@@ -278,6 +278,14 @@ defmodule TermUI.RuntimeContractTest do
     def view(_state), do: Frame.from_rows(["bare"], 20, 2)
   end
 
+  defmodule DefaultsApp do
+    use TermUI.Elm
+
+    def event_to_msg(_event, _state), do: :ignore
+    def update(_message, state), do: state
+    def view(_state), do: Frame.from_rows(["defaults"], 20, 2)
+  end
+
   test "an injected backend receives normalized input and the final meaningful frame" do
     events = [Event.key(:up), Event.text("q")]
 
@@ -788,11 +796,144 @@ defmodule TermUI.RuntimeContractTest do
     Runtime.shutdown(bare)
   end
 
+  test "behaviour-only and use TermUI.Elm applications share callback defaults" do
+    for root <- [BareApp, DefaultsApp] do
+      assert {:ok, runtime} =
+               Runtime.start_link(root: root, backend: {DeterministicBackend, owner: self()})
+
+      assert_receive {:backend, :draw, _frame}, 500
+      before = Runtime.info(runtime)
+      assert before.app_state == TermUI.Elm.default_init([])
+
+      send(runtime, :unhandled_info)
+      assert :ok = Runtime.sync(runtime)
+      assert Runtime.info(runtime) == before
+
+      Runtime.shutdown(runtime)
+      assert_receive {:backend, :shutdown, :normal}, 500
+    end
+  end
+
+  test "info returns application state and diagnostics without internal processes" do
+    assert {:ok, runtime} = start_counter([])
+    assert_receive {:backend, :draw, _frame}, 500
+
+    assert %{
+             app_state: %{count: 0},
+             dimensions: {20, 6},
+             capabilities: %{unicode: true},
+             status: :running,
+             frames_rendered: 1
+           } = info = Runtime.info(runtime)
+
+    assert info |> Map.keys() |> Enum.sort() ==
+             [:app_state, :capabilities, :dimensions, :frames_rendered, :status]
+
+    Runtime.shutdown(runtime)
+  end
+
+  test "backend size reports and resize events convert the same axis order" do
+    assert {:ok, runtime} =
+             Runtime.start_link(
+               root: ResizableApp,
+               backend: {DeterministicBackend, owner: self()}
+             )
+
+    assert_receive {:backend, :draw, %Frame{width: 20, height: 6}}, 500
+
+    send(runtime, {:backend_size, {7, 31}})
+    assert_receive {:backend, :resize, {7, 31}}, 500
+    assert_receive {:backend, :draw, %Frame{width: 31, height: 7}}, 500
+    assert Runtime.info(runtime).dimensions == {31, 7}
+
+    :ok = DeterministicBackend.send_event(runtime, Event.resize(33, 9))
+    assert_receive {:backend, :resize, {9, 33}}, 500
+    assert_receive {:backend, :draw, %Frame{width: 33, height: 9}}, 500
+    assert Runtime.info(runtime).app_state.dimensions == {33, 9}
+
+    Runtime.shutdown(runtime)
+  end
+
+  test "an external shutdown reason reaches cleanup and the run result" do
+    name = Module.concat(__MODULE__, ExternalShutdown)
+    owner = self()
+
+    task =
+      Task.async(fn ->
+        Runtime.run(
+          root: Counter,
+          name: name,
+          owner: owner,
+          backend: {DeterministicBackend, owner: owner}
+        )
+      end)
+
+    assert_receive {:backend, :draw, _frame}, 500
+    assert :ok = Runtime.shutdown(name, :maintenance)
+    assert Task.await(task) == {:error, {:shutdown, :maintenance}}
+    assert_receive {:backend, :shutdown, :maintenance}, 500
+    assert_receive {:app_terminated, :maintenance, 0}, 500
+  end
+
+  test "run treats an OTP {:shutdown, :normal} stop as a clean exit" do
+    name = Module.concat(__MODULE__, OtpShutdown)
+    owner = self()
+
+    task =
+      Task.async(fn ->
+        Runtime.run(
+          root: Counter,
+          name: name,
+          owner: owner,
+          backend: {DeterministicBackend, owner: owner}
+        )
+      end)
+
+    assert_receive {:backend, :draw, _frame}, 500
+    assert :ok = GenServer.stop(name, {:shutdown, :normal})
+    assert Task.await(task) == :ok
+    assert_receive {:backend, :shutdown, {:shutdown, :normal}}, 500
+  end
+
+  test "Command.valid?/1 accepts every constructor and agrees with the schema" do
+    valid = [
+      Command.message(:ready),
+      Command.send(self(), :ready),
+      Command.timer(0, :ready),
+      Command.async(fn -> :ok end),
+      Clipboard.copy("x"),
+      Clipboard.clear(),
+      Command.shutdown(:custom)
+    ]
+
+    invalid = [
+      %Command{kind: :timer, value: {-1, :ready}},
+      %Command{kind: :clipboard, value: {%{Clipboard.operation("x") | kind: :paste}, & &1}},
+      %Command{kind: :unknown, value: nil},
+      %{kind: :message, value: :ready}
+    ]
+
+    for command <- valid ++ invalid do
+      assert Command.valid?(command) == match?({:ok, _}, Zoi.parse(Command.schema(), command))
+    end
+
+    assert Enum.all?(valid, &Command.valid?/1)
+    refute Enum.any?(invalid, &Command.valid?/1)
+  end
+
   test "invalid command values are rejected for every command kind" do
     invalid_commands = [
       %Command{kind: :timer, value: {-1, :message}},
       %Command{kind: :async, value: {:not_a_function, &Function.identity/1}},
       %Command{kind: :clipboard, value: {Clipboard.operation("x"), :not_a_function}},
+      %Command{
+        kind: :clipboard,
+        value: {%{Clipboard.operation("x") | kind: :paste}, &Function.identity/1}
+      },
+      %Command{
+        kind: :clipboard,
+        value: {%{Clipboard.operation("x") | max_bytes: 0}, &Function.identity/1}
+      },
       %Command{kind: :unknown, value: nil}
     ]
 

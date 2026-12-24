@@ -212,6 +212,7 @@ defmodule TermUI.CoreAPITest do
     @spec send(pid(), term()) :: send_command()
     @spec shutdown(term()) :: shutdown_command()
     @spec timer(non_neg_integer(), term()) :: timer_command()
+    @spec valid?(term()) :: boolean()
     @struct kind: :required, value: :required
     @type async_command() :: %TermUI.Command{
             kind: :async,
@@ -582,17 +583,26 @@ defmodule TermUI.CoreAPITest do
   end
 
   public_api TermUI.Runtime do
+    @function shutdown: 1
     @function sync: 1
     @spec capabilities(GenServer.server()) :: map()
     @spec force_render(GenServer.server()) :: :ok
     @spec get_state(GenServer.server()) :: state()
+    @spec info(GenServer.server()) :: info()
     @spec run([option()]) :: :ok | {:error, term()}
     @spec send_message(GenServer.server(), :root | term(), term()) ::
             :ok | {:error, {:component_routing_removed, term(), String.t()}}
     @spec send_message(GenServer.server(), term()) :: :ok
-    @spec shutdown(GenServer.server()) :: :ok
+    @spec shutdown(GenServer.server(), term()) :: :ok
     @spec start_link([option()]) :: GenServer.on_start()
     @spec sync(GenServer.server(), timeout()) :: :ok
+    @type info() :: %{
+            app_state: term(),
+            dimensions: {pos_integer(), pos_integer()},
+            capabilities: map(),
+            status: :final_render_pending | :running | :stopping,
+            frames_rendered: non_neg_integer()
+          }
     @type option() ::
             {:backend, TermUI.Backend.spec()}
             | {:backend_opts, keyword()}
