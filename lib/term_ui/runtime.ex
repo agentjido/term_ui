@@ -42,6 +42,14 @@ defmodule TermUI.Runtime do
           run_result: {pid(), reference()} | nil
         }
 
+  @type info :: %{
+          app_state: term(),
+          dimensions: {pos_integer(), pos_integer()},
+          capabilities: map(),
+          status: :running | :final_render_pending | :stopping,
+          frames_rendered: non_neg_integer()
+        }
+
   @doc "Starts a linked runtime process."
   @spec start_link([option()]) :: GenServer.on_start()
   def start_link(opts) do
@@ -114,9 +122,14 @@ defmodule TermUI.Runtime do
       "Use TermUI.Runtime.send_message/2 and route the message in the root update/2 function."}}
   end
 
-  @doc "Requests a final render and clean shutdown."
-  @spec shutdown(GenServer.server()) :: :ok
-  def shutdown(runtime), do: GenServer.cast(runtime, {:shutdown, :normal})
+  @doc """
+  Requests a final render and clean shutdown.
+
+  `reason` has the same meaning as in `TermUI.Command.shutdown/1`. It becomes
+  the stop reason passed to backend cleanup and determines the `run/1` result.
+  """
+  @spec shutdown(GenServer.server(), term()) :: :ok
+  def shutdown(runtime, reason \\ :normal), do: GenServer.cast(runtime, {:shutdown, reason})
 
   @doc "Restores the complete screen from the newest state, even when it is unchanged."
   @spec force_render(GenServer.server()) :: :ok
@@ -126,7 +139,21 @@ defmodule TermUI.Runtime do
   @spec sync(GenServer.server(), timeout()) :: :ok
   def sync(runtime, timeout \\ 5_000), do: GenServer.call(runtime, :sync, timeout)
 
-  @doc "Returns internal state for deterministic tests and diagnostics."
+  @doc """
+  Returns the application state and stable runtime diagnostics.
+
+  `:status` is `:running` while the runtime accepts work. The map does not
+  include the backend owner or other internal processes.
+  """
+  @spec info(GenServer.server()) :: info()
+  def info(runtime), do: GenServer.call(runtime, :info)
+
+  @doc """
+  Returns the complete internal state for deterministic tests and diagnostics.
+
+  The shape of this map is not part of the public API and can change in any
+  release. Use `info/1` for the application state and stable diagnostics.
+  """
   @spec get_state(GenServer.server()) :: state()
   def get_state(runtime), do: GenServer.call(runtime, :get_state)
 
@@ -181,6 +208,13 @@ defmodule TermUI.Runtime do
   @impl true
   def handle_call(:sync, _from, state), do: {:reply, :ok, state}
   def handle_call(:get_state, _from, state), do: {:reply, state, state}
+
+  def handle_call(:info, _from, state),
+    do:
+      {:reply,
+       Map.take(state, [:app_state, :dimensions, :capabilities, :status, :frames_rendered]),
+       state}
+
   def handle_call(:capabilities, _from, state), do: {:reply, state.capabilities, state}
 
   @impl true
@@ -200,17 +234,7 @@ defmodule TermUI.Runtime do
   def handle_info(:backend_resumed, %{status: :running} = state), do: force_render_now(state)
   def handle_info(:backend_resumed, state), do: {:noreply, state}
 
-  def handle_info({:backend_size, {rows, columns}}, state) do
-    case BackendManager.resize(state.backend_manager, {rows, columns}) do
-      :ok ->
-        {width, height} = Frame.clamp_dimensions({columns, rows})
-        state = %{state | dimensions: {width, height}, dirty: true}
-        dispatch_resize(Event.resize(width, height), state)
-
-      {:error, stop_reason} ->
-        {:stop, stop_reason, %{state | stop_reason: stop_reason}}
-    end
-  end
+  def handle_info({:backend_size, size}, state), do: apply_resize(size, nil, state)
 
   def handle_info({:backend_failed, reason}, state) do
     finish(%{state | status: :final_render_pending, stop_reason: reason})
@@ -396,7 +420,9 @@ defmodule TermUI.Runtime do
   end
 
   defp app_init(app, opts) do
-    result = if function_exported?(app, :init, 1), do: app.init(opts), else: %{}
+    result =
+      if function_exported?(app, :init, 1), do: app.init(opts), else: Elm.default_init(opts)
+
     {app_state, commands} = Elm.normalize_init_result(result)
     validate_commands(commands, app_state)
   rescue
@@ -409,7 +435,7 @@ defmodule TermUI.Runtime do
     result =
       if function_exported?(app, :handle_info, 2),
         do: app.handle_info(message, app_state),
-        else: :noreply
+        else: Elm.default_handle_info(message, app_state)
 
     {new_state, commands} = Elm.normalize_update_result(result, app_state)
     validate_commands(commands, new_state)
@@ -432,42 +458,15 @@ defmodule TermUI.Runtime do
   end
 
   defp validate_commands(commands, app_state) do
-    if Enum.all?(commands, &valid_command?/1) do
+    if Enum.all?(commands, &Command.valid?/1) do
       {:ok, app_state, commands}
     else
       {:error, {:application, :commands, {:invalid_commands, commands}}}
     end
   end
 
-  defp valid_command?(%Command{kind: :message}), do: true
-  defp valid_command?(%Command{kind: :send, value: {pid, _message}}), do: is_pid(pid)
-
-  defp valid_command?(%Command{kind: :timer, value: {milliseconds, _message}}),
-    do: is_integer(milliseconds) and milliseconds >= 0
-
-  defp valid_command?(%Command{kind: :async, value: {function, mapper}}),
-    do: is_function(function, 0) and is_function(mapper, 1)
-
-  defp valid_command?(%Command{
-         kind: :clipboard,
-         value: {%TermUI.Clipboard.Operation{}, mapper}
-       }),
-       do: is_function(mapper, 1)
-
-  defp valid_command?(%Command{kind: :shutdown}), do: true
-  defp valid_command?(_command), do: false
-
-  defp process_event(%Event.Resize{width: width, height: height} = event, state) do
-    case BackendManager.resize(state.backend_manager, {height, width}) do
-      :ok ->
-        {width, height} = Frame.clamp_dimensions({width, height})
-        state = %{state | dimensions: {width, height}, dirty: true}
-        dispatch_resize(%{event | width: width, height: height}, state)
-
-      {:error, stop_reason} ->
-        {:stop, stop_reason, %{state | stop_reason: stop_reason}}
-    end
-  end
+  defp process_event(%Event.Resize{width: width, height: height} = event, state),
+    do: apply_resize(dimensions_to_size({width, height}), event, state)
 
   defp process_event(%Event.Focus{action: :gained} = event, state) do
     case dispatch_event(event, state) do
@@ -562,6 +561,12 @@ defmodule TermUI.Runtime do
 
       %Command{kind: :shutdown, value: reason}, {:ok, state} ->
         {:halt, {:ok, %{state | status: :final_render_pending, stop_reason: reason}}}
+
+      # Command.valid?/1 gates every command, so this clause only fires if a
+      # new kind is accepted there before it gets an executor here.
+      command, {:ok, state} ->
+        reason = {:application, :commands, {:unsupported_command, command}}
+        {:halt, {:error, reason, state}}
     end)
   end
 
@@ -692,7 +697,9 @@ defmodule TermUI.Runtime do
   end
 
   defp app_terminate(app, reason, app_state) do
-    if function_exported?(app, :terminate, 2), do: app.terminate(reason, app_state), else: :ok
+    if function_exported?(app, :terminate, 2),
+      do: app.terminate(reason, app_state),
+      else: Elm.default_terminate(reason, app_state)
   rescue
     _exception -> :ok
   catch
@@ -707,7 +714,24 @@ defmodule TermUI.Runtime do
     {:application, stage, {kind, reason, stacktrace}}
   end
 
+  # Backends use terminal order {rows, columns}. Applications, frames, and
+  # resize events use {width, height}. Convert only through these two helpers.
   defp size_to_dimensions({rows, columns}), do: {columns, rows}
+  defp dimensions_to_size({width, height}), do: {height, width}
+
+  # A backend size report and an injected resize event share one path. The
+  # backend keeps the real size. The application receives the clamped size.
+  defp apply_resize(size, event, state) do
+    case BackendManager.resize(state.backend_manager, size) do
+      :ok ->
+        {width, height} = size |> size_to_dimensions() |> Frame.clamp_dimensions()
+        event = %{(event || Event.resize(width, height)) | width: width, height: height}
+        dispatch_resize(event, %{state | dimensions: {width, height}, dirty: true})
+
+      {:error, stop_reason} ->
+        {:stop, stop_reason, %{state | stop_reason: stop_reason}}
+    end
+  end
 
   defp render_interval(opts) do
     case Keyword.get(opts, :render_interval, @default_render_interval) do

@@ -68,6 +68,15 @@ defmodule TermUI.Command do
   @spec schema() :: Zoi.schema()
   def schema, do: @schema
 
+  @doc """
+  Returns whether a value is a command the runtime can execute.
+
+  This applies `schema/0`, so the runtime and boundary validation accept the
+  same commands. A clipboard command also needs a valid `TermUI.Clipboard.Operation`.
+  """
+  @spec valid?(term()) :: boolean()
+  def valid?(command), do: match?({:ok, _command}, Zoi.parse(@schema, command))
+
   @doc "Delivers a message to the application on the next runtime turn."
   @spec message(term()) :: message_command()
   def message(message), do: %__MODULE__{kind: :message, value: message}
