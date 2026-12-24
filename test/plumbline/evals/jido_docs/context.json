@@ -1,0 +1,7 @@
+[
+  "README.md",
+  "usage-rules.md",
+  "lib/term_ui.ex",
+  "lib/term_ui/elm.ex",
+  "lib/term_ui/app.ex"
+]

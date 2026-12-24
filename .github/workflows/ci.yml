@@ -81,6 +81,29 @@ jobs:
       - name: Test selected native policy
         run: mix test --warnings-as-errors
 
+  plumbline:
+    name: Plumbline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            deps
+            _build
+          key: plumbline-${{ runner.os }}-otp29-elixir1.20-${{ hashFiles('mix.lock') }}
+      - run: mix deps.get --check-locked
+      - run: mix compile --warnings-as-errors
+      # Assess the committed standard offline. LLM reviews stay local and never run here.
+      - run: mix plumbline
+
   examples:
     name: Example (${{ matrix.directory }})
     runs-on: ubuntu-latest
@@ -244,7 +267,7 @@ jobs:
   required-checks:
     name: Required checks
     if: always()
-    needs: [ci, tty-nif-policy, platform, examples, acceptance, web-browser, ghostty]
+    needs: [ci, tty-nif-policy, platform, examples, acceptance, web-browser, ghostty, plumbline]
     runs-on: ubuntu-latest
     steps:
       - name: Require all CI jobs to pass
@@ -256,8 +279,9 @@ jobs:
           ACCEPTANCE_RESULT: ${{ needs.acceptance.result }}
           WEB_BROWSER_RESULT: ${{ needs.web-browser.result }}
           GHOSTTY_RESULT: ${{ needs.ghostty.result }}
+          PLUMBLINE_RESULT: ${{ needs.plumbline.result }}
         run: |
-          for result in "$SHARED_CI_RESULT" "$TTY_POLICY_RESULT" "$PLATFORM_RESULT" "$EXAMPLES_RESULT" "$ACCEPTANCE_RESULT" "$WEB_BROWSER_RESULT" "$GHOSTTY_RESULT"; do
+          for result in "$SHARED_CI_RESULT" "$TTY_POLICY_RESULT" "$PLATFORM_RESULT" "$EXAMPLES_RESULT" "$ACCEPTANCE_RESULT" "$WEB_BROWSER_RESULT" "$GHOSTTY_RESULT" "$PLUMBLINE_RESULT"; do
             if [ "$result" != "success" ]; then
               echo "A required CI job did not pass: $result"
               exit 1

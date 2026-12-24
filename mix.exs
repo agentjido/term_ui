@@ -137,7 +137,7 @@ defmodule TermUI.MixProject do
 
       # Documentation
       {:ex_doc, "~> 0.40.4", only: :dev, runtime: false},
-      {:doctor, "~> 0.23", only: :dev, runtime: false},
+      {:doctor, "~> 0.23", only: [:dev, :test], runtime: false},
 
       # Code quality
       {:credo, "~> 1.7.19", only: [:dev, :test], runtime: false},
@@ -154,8 +154,16 @@ defmodule TermUI.MixProject do
       {:usage_rules, "~> 1.2", only: :dev, runtime: false},
 
       # Release tooling
-      {:git_ops, "~> 2.9", only: :dev, runtime: false}
+      {:git_ops, "~> 2.9", only: :dev, runtime: false},
+
+      # Project quality standard
+      {:plumbline, "1.0.0-rc.1", only: plumbline_envs(), runtime: false}
     ]
+  end
+
+  # Plumbline requires Elixir 1.20. Keep it in the lock on older versions.
+  defp plumbline_envs do
+    if Version.match?(System.version(), "~> 1.20"), do: [:dev, :test], else: []
   end
 
   defp aliases do
@@ -239,7 +247,12 @@ defmodule TermUI.MixProject do
         "guides/migration-2.0.md": [title: "Migration from 1.x to 2.0"]
       ],
       groups_for_extras: [
-        "Start here": ["guides/README.md", "guides/getting-started.md", "guides/examples.md"],
+        "Start here": [
+          "guides/README.md",
+          "guides/getting-started.md",
+          "guides/examples.md",
+          "guides/community.md"
+        ],
         "Build an application": [
           "guides/architecture.md",
           "guides/widgets.md",
@@ -274,13 +287,21 @@ defmodule TermUI.MixProject do
           TermUI.Elm,
           TermUI.Runtime,
           TermUI.Event,
+          TermUI.Event.Focus,
+          TermUI.Event.Key,
+          TermUI.Event.Mouse,
+          TermUI.Event.Paste,
+          TermUI.Event.Resize,
+          TermUI.Event.Text,
           TermUI.Input,
           TermUI.Command,
           TermUI.Clipboard,
           TermUI.Clipboard.Operation,
           TermUI.Frame,
           TermUI.Cell,
+          TermUI.CharacterSet,
           TermUI.Style,
+          TermUI.Color.Converter,
           TermUI.Theme,
           TermUI.Focus,
           TermUI.Layout,
@@ -288,6 +309,8 @@ defmodule TermUI.MixProject do
           TermUI.DisplayWidth,
           TermUI.Markdown,
           TermUI.Markdown.Document,
+          TermUI.SyntaxHighlighter,
+          TermUI.SyntaxHighlighter.Makeup,
           TermUI.Stream.ProducerAdapter,
           TermUI.Mouse,
           TermUI.Mouse.Region,
@@ -343,6 +366,12 @@ defmodule TermUI.MixProject do
           TermUI.Widget.TreeView,
           TermUI.Widget.Viewport
         ],
+        Snapshots: [
+          TermUI.Snapshot,
+          TermUI.Snapshot.ClusterProvider,
+          TermUI.Snapshot.ProcessProvider,
+          TermUI.Snapshot.SupervisionTreeProvider
+        ],
         Backends: [
           TermUI.Backend,
           TermUI.Backend.SSH,
@@ -351,10 +380,14 @@ defmodule TermUI.MixProject do
           TermUI.WebBackend.Protocol,
           TermUI.TerminalSession,
           TermUI.TerminalSession.Frame,
+          TermUI.TermUtils,
           TermUI.Test.DeterministicBackend
         ],
         Compatibility: [
           TermUI.Widgets.Sparkline
+        ],
+        "Mix Tasks": [
+          Mix.Tasks.Termui.Run
         ]
       ]
     ]
