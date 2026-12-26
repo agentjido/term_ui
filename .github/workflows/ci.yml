@@ -176,7 +176,7 @@ jobs:
           elixir-version: "1.19"
           otp-version: "28"
 
-      - name: Compile every example with warnings as errors
+      - name: Check locks, audit, and compile every example with warnings as errors
         shell: bash
         run: |
           example_deps="$RUNNER_TEMP/term-ui-example-deps"
@@ -186,7 +186,8 @@ jobs:
             example_dir="${mix_file%/mix.exs}"
             (
               cd "$example_dir"
-              MIX_DEPS_PATH="$example_deps" MIX_BUILD_PATH="$example_build" mix deps.get
+              MIX_DEPS_PATH="$example_deps" MIX_BUILD_PATH="$example_build" mix deps.get --check-locked
+              MIX_DEPS_PATH="$example_deps" MIX_BUILD_PATH="$example_build" mix hex.audit
               MIX_DEPS_PATH="$example_deps" MIX_BUILD_PATH="$example_build" mix compile --warnings-as-errors
             )
           done
