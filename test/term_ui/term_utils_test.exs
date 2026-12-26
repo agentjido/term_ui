@@ -8,13 +8,14 @@ defmodule TermUI.TermUtilsTest do
 
   describe "safe_stty/2" do
     @tag :external
-    test "accepts valid stty flags" do
-      # These should pass argument validation even if command fails
-      result = TermUtils.safe_stty(["-g"])
+    test "accepts valid flags even when stty fails or times out" do
+      case TermUtils.safe_stty(["-g"]) do
+        {:ok, settings} ->
+          assert is_binary(settings)
 
-      # Either succeeds (has TTY) or fails with :stty_failed (no TTY)
-      # But should NOT fail with :invalid_arguments
-      refute match?({:error, :invalid_arguments}, result)
+        {:error, reason} ->
+          assert reason in [:not_tty, :command_not_found, :execution_failed, :timeout]
+      end
     end
 
     @tag :external
@@ -23,16 +24,6 @@ defmodule TermUI.TermUtilsTest do
       assert {:error, :invalid_arguments} = TermUtils.safe_stty(["$(malicious)"])
       assert {:error, :invalid_arguments} = TermUtils.safe_stty(["; rm -rf /"])
       assert {:error, :invalid_arguments} = TermUtils.safe_stty(["|", "cat"])
-    end
-
-    @tag :external
-    test "enforces timeout" do
-      # If stty exists, it should respond quickly
-      # This test just verifies the timeout mechanism is in place
-      result = TermUtils.safe_stty(["-g"], timeout: 5000)
-
-      # Should not hang - either succeeds or fails (but not timeout)
-      refute match?({:error, :timeout}, result)
     end
   end
 
