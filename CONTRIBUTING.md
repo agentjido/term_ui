@@ -35,6 +35,18 @@ in a normal pull request. Release preparation can add reviewed version entries.
 Use a `release/` source branch or a `chore(release):` PR title for that work.
 The release changelog check still rejects a new Unreleased section.
 
+If a hosted macOS job is cancelled, check its annotations. Treat it as a
+runner allocation failure only if GitHub assigned no runner, ran zero steps,
+and reported:
+
+> The job was not acquired by Runner of type hosted even after multiple attempts
+
+For the current commit, select **Re-run failed jobs** once. Investigate any
+failed steps separately. If the same allocation failure persists, stop
+retrying, link both attempts in the issue or pull request, and leave the
+merge blocked. Only Mike Hostetler may record acceptance of an exception
+for that commit. Never bypass required checks.
+
 Terminal lifecycle changes also need a manual check in a real terminal. Verify
 normal exit, application failure, backend failure, and forced process exit.
 After each case, confirm that cooked input, the cursor, style, paste mode,
