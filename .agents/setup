@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+otp=29.2.1
+elixir=1.20.5
+major=${otp%%.*}
+root="$HOME/.local/share/term_ui/otp-$otp-elixir-$elixir"
+
+if [[ ! -d $root ]]; then
+  echo "Installing OTP $otp and Elixir $elixir for Linux x86_64"
+  mkdir -p "${root%/*}"
+  tmp=$(mktemp -d "${root%/*}/install.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/beam/otp"
+  curl --compressed -fsSL --retry 3 "https://builds.hex.pm/builds/otp/ubuntu-24.04/OTP-$otp.tar.gz" -o "$tmp/otp.tar.gz"
+  curl --compressed -fsSL --retry 3 "https://builds.hex.pm/builds/elixir/v$elixir-otp-$major.zip" -o "$tmp/elixir.zip"
+  sha256sum -c <<EOF
+7f2e7c33a3435b7c23f2c79f0b7d4901ae9fe06a63d0b3d7732d7267727bbe17  $tmp/otp.tar.gz
+f424d6f0bb710a1d4898f2645d8ad6cab3f5eab8d71848c0dda2579d3a8e8a06  $tmp/elixir.zip
+EOF
+  tar -xzf "$tmp/otp.tar.gz" --strip-components=1 -C "$tmp/beam/otp"
+  unzip -q "$tmp/elixir.zip" -d "$tmp/beam/elixir"
+  mv "$tmp/beam" "$root"
+fi
+if [[ ! -x $root/otp/bin/erl ]]; then
+  (cd "$root/otp" && ./Install -minimal "$root/otp")
+fi
+
+export PATH="$root/elixir/bin:$root/otp/bin:$PATH"
+installed=$(<"$root/otp/releases/$major/OTP_VERSION")
+echo "Checking OTP $otp and Elixir $elixir"
+[[ $installed == "$otp" ]] || { echo "Unexpected OTP: $installed" >&2; exit 1; }
+elixir --version | awk -v v="$elixir" '
+  { print }
+  $1 == "Elixir" && $2 == v { ok=1 }
+  END { exit !ok }
+'
+erl -noshell -eval '{ok,_}=application:ensure_all_started(crypto), halt().'
+
+path_line="export PATH=\"$root/elixir/bin:$root/otp/bin:\$PATH\""
+grep -Fxq "$path_line" "$HOME/.bash_profile" 2>/dev/null || printf '\n%s\n' "$path_line" >> "$HOME/.bash_profile"
+
+mix local.hex --force --if-missing
+mix local.rebar --force --if-missing
+if [[ ! -d deps ]] || ! HEX_OFFLINE=1 mix deps.get --check-locked; then
+  mix deps.get --check-locked
+fi
+MIX_ENV=dev mix compile --warnings-as-errors
+MIX_ENV=test mix compile --warnings-as-errors

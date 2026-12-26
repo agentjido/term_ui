@@ -21,6 +21,13 @@ mix docs --warnings-as-errors -f html
 mix hex.build
 ```
 
+After `.agents/setup` prepares the sandbox, verify the locked dependencies,
+build and tests offline with the network disconnected:
+
+```bash
+HEX_OFFLINE=1 mix deps.get --check-locked && mix compile --warnings-as-errors && mix test --warnings-as-errors
+```
+
 TermUI uses the shared v5 Jido CI, review, and release workflows, pinned to
 reviewed commits. Dependabot checks dependencies each week for both supported lines:
 `maint/1.x` and `main`. Use Conventional Commits. Do not edit `CHANGELOG.md`
