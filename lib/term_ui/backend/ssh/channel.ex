@@ -9,7 +9,7 @@ defmodule TermUI.Backend.SSH.Channel do
       :ssh.daemon(port,
         system_dir: system_dir,
         pwdfun: password_fun,
-        ssh_cli: {TermUI.Backend.SSH.Channel, [MyApp, runtime_options: []]}
+        ssh_cli: {TermUI.Backend.SSH.Channel, [MyApp, [runtime_options: []]]}
       )
 
   One callback process starts one isolated `TermUI.Backend.SSH` session when

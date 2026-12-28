@@ -241,7 +241,7 @@ OTP SSH daemons can use the supplied channel callback:
 :ssh.daemon(port,
   system_dir: system_dir,
   pwdfun: password_fun,
-  ssh_cli: {TermUI.Backend.SSH.Channel, [MyApp, runtime_options: []]}
+  ssh_cli: {TermUI.Backend.SSH.Channel, [MyApp, [runtime_options: []]]}
 )
 ```
 
