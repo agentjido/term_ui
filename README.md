@@ -1,45 +1,80 @@
 # TermUI
 
-TermUI is a small terminal runtime for Elixir and the BEAM. It uses the Elm
-architecture and has one render value: `TermUI.Frame`.
+[![Hex.pm](https://img.shields.io/hexpm/v/term_ui.svg?label=hex%20stable)](https://hex.pm/packages/term_ui)
+[![HexDocs](https://img.shields.io/badge/hex-docs%202.0.0--rc.2-green.svg)](https://hexdocs.pm/term_ui/2.0.0-rc.2/)
+[![CI](https://github.com/agentjido/term_ui/actions/workflows/ci.yml/badge.svg)](https://github.com/agentjido/term_ui/actions/workflows/ci.yml)
+[![License](https://img.shields.io/hexpm/l/term_ui.svg)](https://github.com/agentjido/term_ui/blob/main/LICENSE)
+[![Ecosystem](https://img.shields.io/badge/ecosystem-jido.run-0ea5e9.svg)](https://jido.run/ecosystem)
+[![Discord](https://img.shields.io/badge/discord-join-5865F2.svg?logo=discord&logoColor=white)](https://jido.run/discord)
 
-The runtime owns application state, command execution, frame timing, and
-shutdown. A backend owns terminal setup, input, output, size, cursor state,
-capabilities, and cleanup.
+TermUI is an Elixir terminal UI runtime for developers building interactive
+terminal applications, such as dashboards, consoles, and developer tools. Doing
+it by hand means managing raw mode, escape sequences, key parsing, resizes, and
+crash cleanup. TermUI runs your application as pure Elm-style functions and owns
+the terminal for you, locally, over SSH, or in a browser.
 
-Jido Console uses TermUI as its terminal runtime. TermUI does not depend on
-Jido, so it also remains useful as a general Elixir terminal package.
+TermUI is a standalone library and does not require Jido; Jido Console uses it
+as its terminal runtime. [Documentation](https://hexdocs.pm/term_ui/2.0.0-rc.2/) · [Jido ecosystem](https://jido.run/ecosystem)
 
-## Install
+> **Status:** This README documents 2.0.0-rc.2, a release candidate for
+> evaluation. APIs can change before 2.0.0, which breaks compatibility with 1.x.
+> Applications written for 1.x should stay on [1.0.0](https://hexdocs.pm/term_ui/1.0.0/)
+> until they follow the [migration guide](https://hexdocs.pm/term_ui/2.0.0-rc.2/migration-2-0.html).
 
-TermUI requires Elixir 1.18.4 or later and Erlang/OTP 28 or later. CI tests
-Elixir 1.18.4, 1.19, and 1.20 on OTP 28, and Elixir 1.20 on OTP 29.
+## Why TermUI?
 
-TermUI `2.0.0-rc.1`, the first release candidate, is available on
-[Hex](https://hex.pm/packages/term_ui/2.0.0-rc.1). This is not the final 2.0
-release. The source tree prepares `2.0.0-rc.2` for the next candidate.
-Add the published Hex dependency to `mix.exs`:
+A terminal program that reads keys and redraws the screen usually mixes state,
+input parsing, terminal writes, and cleanup in one loop that needs a terminal to
+test, and a crash can leave the shell in raw mode. With TermUI, your application
+is four pure callbacks over plain data, and one backend owner reads input, draws
+complete frames, and restores the terminal on every exit path.
+
+- **Tests without a terminal.** A deterministic backend captures every frame.
+  See [Test an application without a terminal](#test-an-application-without-a-terminal).
+- **Reusable widgets you own.** Widgets are pure values in your state, not
+  processes. See [Pick from a list with a widget](#pick-from-a-list-with-a-widget).
+- **A UI that keeps responding.** Slow work runs outside the runtime and comes
+  back as a message. See [Load data without freezing the UI](#load-data-without-freezing-the-ui).
+- **Layout and rich text.** Place Markdown, diffs, and other widgets in
+  computed panes. See [Show Markdown and a diff side by side](#show-markdown-and-a-diff-side-by-side).
+- **One application, several hosts.** The same module runs in a local terminal,
+  an SSH session, or a browser. See [Serve the application over SSH](#serve-the-application-over-ssh).
+
+## Requirements
+
+- Elixir 1.18.4 or later and Erlang/OTP 28 or later, and a real terminal for
+  interactive runs.
+- Optional: `make` and a C compiler for the small NIF that gives the local raw
+  backend complete control-key input. Without them, TermUI uses pure BEAM code.
+
+## Installation
+
+Add the release candidate to `deps/0` in `mix.exs`. Prereleases are pinned
+exactly:
 
 ```elixir
 def deps do
   [
-    {:term_ui, "~> 2.0.0-rc.1"}
+    {:term_ui, "== 2.0.0-rc.2"}
   ]
 end
 ```
 
-V1 maintenance fixes are on `maint/1.x`. Use that branch for applications
-that still use the v1 runtime contract. See the
-[migration guide](guides/migration-2.0.md) before changing to v2.
+Run `mix deps.get`, then `mix compile`. When `make` and a C compiler are
+present, the first compile builds the optional NIF; set
+`TERM_UI_TTY_NIF=disabled` to skip it.
 
-TermUI uses MDEx to parse Markdown for terminal display. It uses Zoi schemas
-for public data that crosses application, runtime, backend, or configuration
-boundaries. Private runtime and widget state uses plain structs. TermUI has an
-optional small C NIF for complete control-key input in the local raw backend
-on OTP 28 and OTP 29. The TTY, SSH, and deterministic test backends do not
-need this NIF or a source compiler.
+`mix deps.get` reports advisories for MDEx 0.13, which this release requires.
+They affect MDEx's Slack and Quill Delta output; TermUI only parses Markdown
+with `MDEx.parse_document/1`. The first compile also prints deprecation and
+module redefinition warnings from MDEx's own dependencies. They don't stop the
+build.
 
-## Application contract
+## Quick start
+
+This counter starts full screen, changes its count with the arrow keys, and
+quits with Q. It needs no other setup. Save it as `counter.exs` in your project
+and run `mix run counter.exs` from a terminal.
 
 ```elixir
 defmodule Counter do
@@ -47,220 +82,406 @@ defmodule Counter do
 
   alias TermUI.{Command, Event, Frame, Style}
 
-  def init(opts) do
-    %{count: 0, dimensions: Keyword.fetch!(opts, :dimensions)}
-  end
+  def init(opts), do: %{count: 0, size: Keyword.fetch!(opts, :dimensions)}
 
   def event_to_msg(%Event.Key{key: :up}, _state), do: {:msg, :increment}
   def event_to_msg(%Event.Key{key: :down}, _state), do: {:msg, :decrement}
-  def event_to_msg(%Event.Text{text: text}, _state) when text in ["q", "Q"],
-    do: {:msg, :quit}
-
-  def event_to_msg(%Event.Resize{width: width, height: height}, _state),
-    do: {:msg, {:resize, width, height}}
-
+  def event_to_msg(%Event.Text{text: text}, _state) when text in ["q", "Q"], do: {:msg, :quit}
+  def event_to_msg(%Event.Resize{width: w, height: h}, _state), do: {:msg, {:resize, {w, h}}}
   def event_to_msg(_event, _state), do: :ignore
 
   def update(:increment, state), do: %{state | count: state.count + 1}
   def update(:decrement, state), do: %{state | count: state.count - 1}
+  def update({:resize, size}, state), do: %{state | size: size}
   def update(:quit, state), do: {state, [Command.shutdown()]}
-  def update({:resize, width, height}, state), do: %{state | dimensions: {width, height}}
 
-  def view(%{count: count, dimensions: {width, height}}) do
-    heading = Style.new(fg: :cyan, attrs: [:bold])
+  def view(%{count: count, size: {width, height}}) do
+    title = Style.new(fg: :cyan, attrs: [:bold])
 
     Frame.from_rows(
-      [[{"Counter", heading}], "", "Count: #{count}", "", "Up/Down: change  Q: quit"],
+      [[{"Counter", title}], "", "Count: #{count}", "", "Up/Down: change  Q: quit"],
       width,
       height
     )
   end
 end
 
-TermUI.run(Counter)
+result = TermUI.run(Counter)
+IO.puts("TermUI.run returned #{inspect(result)}")
 ```
 
-`init/1` receives `:dimensions` as `{columns, rows}`. Printable input arrives
-as `Event.Text`. Named and modified keys arrive as `Event.Key`. Paste, mouse,
-resize, and focus input have separate event types.
+The screen shows a cyan `Counter` heading, `Count: 0`, and the key help. Up
+adds one and Down subtracts one; resize the window and the frame follows. Press
+Q and the screen, cursor, and line editing return to normal, then the script
+prints `TermUI.run returned :ok`.
 
-External input adapters can use `TermUI.Input` as one normalization boundary.
-Its helpers keep printable text and committed composition in `Event.Text`,
-paste in `Event.Paste`, and named or modified keys in `Event.Key`. It rejects
-an unmodified printable value passed as a special key.
+## How an event becomes a frame
 
-`view/1` must return one complete `TermUI.Frame`. A frame contains its size,
-cells, and optional cursor. The cursor is `{column, row}` and is one-based.
+TermUI runs one application module in one runtime process. Every input takes
+the same path:
 
-`init/1`, `handle_info/2`, and `terminate/2` are optional. `use TermUI.Elm`
-defines them. Override `handle_info/2` to turn process messages sent to the
-runtime into state changes. It returns the same values as `update/2`.
-`terminate/2` receives the stop reason after backend cleanup.
-
-## Effects
-
-`update/2` returns new state, `{new_state, commands}`, or `:noreply` to keep
-the current state. The runtime reads any two-element tuple whose second element
-is a list as `{new_state, commands}`. If the state itself has that shape, such
-as `{:items, ["a"]}`, return `{state, []}`. The same rule applies to `init/1`.
-Commands are data:
-
-- `Command.message/1` queues an application message.
-- `Command.send/2` sends data to another process.
-- `Command.timer/2` queues a later application message.
-- `Command.async/2` runs work outside the runtime process. The function can
-  return any term. The runtime wraps a normal return as `{:ok, value}` and a
-  raised, thrown, or exited function as `{:error, reason}`. Its mapper always
-  receives this one runtime-produced result. For example, a function return of
-  `{:ok, value}` reaches the mapper as `{:ok, {:ok, value}}`.
-- `TermUI.Clipboard.copy/2` and `TermUI.Clipboard.clear/1` request bounded,
-  serialized OSC 52 clipboard output.
-- `Command.shutdown/1` requests one final render and cleanup.
-
-## Pure widgets
-
-A widget is not a process. The parent application owns widget state. It sends
-events to the widget and composes the returned frame into its application frame.
-
-In the parent's `update/2`, pass the incoming event to the widget. In its
-`view/1`, place the widget frame on the application frame. `Frame.overlay/4`
-takes a one-based column, then a row.
-
-```elixir
-list = TermUI.Widget.List.init(items: ["one", "two"])
-{list, messages} = TermUI.Widget.List.update(event, list)
-list_frame = TermUI.Widget.List.view(list, {30, 10})
-frame = TermUI.Frame.overlay(frame, list_frame, 2, 3)
+```text
+key, paste, mouse, resize, or focus input
+  -> backend owner: parses bytes into a TermUI.Event
+  -> runtime: event_to_msg/2 turns the event into a message, or :ignore
+  -> runtime: update/2 returns the next state and any commands
+  -> runtime: runs commands (timers, async work, sends, clipboard, shutdown)
+  -> runtime: view/1 renders one complete TermUI.Frame
+  -> backend owner: writes only the cells that changed since the last frame
 ```
 
-Use `TermUI.Mouse` to route global events to local widget coordinates. Use
-`TermUI.Widget.mouse/4` to apply the local event. `TextInput` and `TextArea`
-support keyboard and mouse selection. Copy and cut return `{:copy, text}` to
-the parent, which can return a `TermUI.Clipboard.copy/2` command.
+The pieces:
 
-The supplied pure widgets include:
+- **Application**: a module that uses `TermUI.Elm`. `init/1`,
+  `event_to_msg/2`, `update/2`, and `view/1` are pure. `init/1` receives
+  `:dimensions` as `{columns, rows}`. Optional `handle_info/2` turns ordinary
+  process messages into state changes, and `terminate/2` receives the stop
+  reason after the terminal is restored.
+- **Event**: normalized input. Printable characters arrive as `Event.Text`;
+  named and modified keys such as Up or Ctrl+C arrive as `Event.Key`. Paste,
+  mouse, resize, and focus have their own structs.
+- **Command**: a request for an effect, returned as data from `update/2` or
+  `init/1`: `message/1`, `send/2`, `timer/2`, `async/2`, `shutdown/1`, and
+  clipboard copy through `TermUI.Clipboard`.
+- **Frame**: the complete screen as a sparse grid of styled cells, with an
+  optional one-based `{column, row}` cursor. It clips content and handles wide
+  characters such as CJK text and emoji.
+- **Widget**: plain state with `init/1`, `update/2`, and `view/2`. Your
+  application stores it and places its frame with `Frame.overlay/4`.
+- **Backend**: the one owner of terminal input, output, size, capabilities, and
+  cleanup. It is local raw or TTY mode, an SSH session, a browser session, or a
+  test backend.
 
-- Text: label, single-line input, validated line input, multiline text area,
-  Markdown viewer, log viewer, stream view, and diff viewer.
-- Selection: button, checkbox, toggle, radio group, select, list, pick list,
-  menu, context menu, command palette, tabs, table, tree view, and forms.
-- Layout and feedback: block, breadcrumb, dialog, alert dialog, split pane,
-  viewport, scrollbar, spinner, and toast.
-- Data views: progress, gauge, sparkline, bar chart, line chart, canvas,
-  process snapshots, supervision trees, and cluster snapshots.
+`update/2` returns the new state, `{new_state, commands}`, or `:noreply` to
+keep the current state. Any two-element tuple whose second element is a list
+is read as `{state, commands}`, so if your state itself has that shape, such as
+`{:items, ["a"]}`, return `{state, []}`. The same rule applies to `init/1`.
 
-System views accept data snapshots from the parent. They do not start polling
-processes or perform RPC.
+Your application owns its state, its widgets' state, and the decision to run
+an effect. TermUI owns update order, frame timing, command execution, terminal
+modes, and shutdown. On a shutdown command, a crash in a callback, or a backend
+failure, the runtime renders the newest state if it can, stops effect
+processes, and restores the terminal before `terminate/2` runs. The
+[Architecture guide](https://hexdocs.pm/term_ui/2.0.0-rc.2/architecture.html)
+describes each boundary and the shutdown order.
 
-`TermUI.Layout` supplies pure row, column, and fixed-grid rectangle allocation.
-The parent renders child frames and places them in these zero-based rectangles.
+## Backends and platforms
 
-## Streaming and application UI state
+The `:backend` option of `TermUI.run/2` and `TermUI.start_link/2` selects the
+host. Your application module stays the same across all of them.
 
-`TermUI.Stream.ProducerAdapter` is an optional bounded bridge for external
-token producers. It sends one batch at a time and waits for an explicit
-acknowledgement. The application applies each batch with
-`TermUI.Widget.Stream.push_many/2`. Stream state provides drop-oldest,
-drop-newest, and whole-batch reject policies with visible counters.
+| Host | How to select it | What it needs |
+| --- | --- | --- |
+| Local terminal | `:auto` (default) tries `:raw`, then falls back to `:tty` | A terminal. Raw mode uses OTP 28 terminal support. |
+| Local TTY | `:tty` | Any terminal, including one inside IEx. No NIF. |
+| SSH session | `TermUI.Backend.SSH.Channel` as an OTP `:ssh` daemon's `:ssh_cli` | An SSH daemon your application configures. |
+| Browser | `TermUI.WebBackend` with the shipped `priv/web` client | A WebSocket host your application runs. |
+| Tests | `TermUI.Test.DeterministicBackend` | Nothing. No terminal I/O. |
+| Embedded shell | `TermUI.TerminalSession` inside any host | `{:ghostty, "== 0.5.0"}`, on GNU Linux x86_64 or ARM64, or macOS ARM64. |
 
-`TermUI.Theme`, `TermUI.Focus`, and `TermUI.Shortcut` are pure values for
-themes, focus traversal, and timestamp-bounded key sequences. They have no
-registry or service process.
+CI for 2.0.0-rc.2 runs the full suite on Linux with Elixir 1.18.4, 1.19, and
+1.20 on OTP 28 and Elixir 1.20 on OTP 29. It also runs on macOS and Windows
+with Elixir 1.19 on OTP 28, with the NIF built and disabled, and checks a real
+Windows console through ConPTY. Physical Windows Terminal and Mintty checks
+are still open;
+[Physical terminal checks](https://hexdocs.pm/term_ui/2.0.0-rc.2/terminal-checks.html)
+records what was checked by hand and how to check your own terminal.
 
-`TermUI.Widget.Viewport` can expose geometry and render draggable local
-scrollbars. `TermUI.Widget.SplitPane` supports named multi-pane layouts,
-collapse state, keyboard resize, and local separator drag.
+### The optional local TTY NIF
 
-## Markdown and diffs
+The NIF only gives the local raw backend complete control-key input. It never
+loads for the TTY, SSH, browser, test, or custom backends. TermUI ships no
+precompiled binaries; `TERM_UI_TTY_NIF` chooses how it is built:
 
-`TermUI.Widget.MarkdownViewer` uses MDEx and supports CommonMark headings,
-emphasis, links, quotes, lists, tasks, code blocks, rules, and tables.
-Completed top-level blocks are parsed once. Only the unfinished streaming tail is
-reparsed as new fragments arrive.
+- `auto` (default) builds the NIF when `make` and a C compiler are present, and
+  otherwise uses the pure BEAM TTY fallback.
+- `source` requires the build, and the error names each missing tool.
+- `disabled` never builds it. Use it for SSH servers, tests, and
+  `backend: :tty` installations.
 
-`TermUI.Widget.DiffViewer` accepts `:before` and `:after` text or a
-`:unified_diff`. It supports unified and side-by-side terminal views.
+## Examples
 
-## Backends
+Each example runs against 2.0.0-rc.2 with no network access or API key. Run
+scripts from your project with `mix run <file>` in a terminal.
 
-Use `:auto`, `:raw`, or `:tty` with the `:backend` option. Tests can use the
-public deterministic backend or inject another module that implements
-`TermUI.Backend`.
+### Test an application without a terminal
+
+`TermUI.Test.DeterministicBackend` runs the real runtime with a fixed size and
+sends each complete frame to the test process. It writes nothing to the
+terminal. Move the `Counter` module from the [Quick start](#quick-start) into
+`lib/counter.ex`, without the last two lines, then save this as
+`test/counter_test.exs` and run `mix test test/counter_test.exs`.
 
 ```elixir
-{:ok, runtime} =
-  TermUI.start_link(Counter,
-    backend: {TermUI.Test.DeterministicBackend, owner: self(), size: {8, 40}}
+defmodule CounterTest do
+  use ExUnit.Case, async: true
+
+  alias TermUI.{Event, Frame}
+  alias TermUI.Test.DeterministicBackend
+
+  test "Up adds one and Q stops the runtime cleanly" do
+    backend = {DeterministicBackend, owner: self(), size: {6, 30}}
+    {:ok, runtime} = TermUI.start_link(Counter, backend: backend)
+    ref = Process.monitor(runtime)
+
+    assert_receive {:backend, :draw, frame}
+    assert Frame.row_text(frame, 3) =~ "Count: 0"
+
+    :ok = DeterministicBackend.send_event(runtime, Event.key(:up))
+    assert_receive {:backend, :draw, frame}
+    assert Frame.row_text(frame, 3) =~ "Count: 1"
+
+    :ok = DeterministicBackend.send_event(runtime, Event.text("q"))
+    assert_receive {:backend, :shutdown, :normal}
+    assert_receive {:DOWN, ^ref, :process, ^runtime, :normal}
+  end
+end
+```
+
+The test passes. The backend size is `{rows, columns}`, the terminal's order,
+so the application sees `{30, 6}` as its `{columns, rows}`. The same backend
+reports resizes, clipboard requests, and a final snapshot of every frame.
+[Testing](https://hexdocs.pm/term_ui/2.0.0-rc.2/testing.html) covers waiting
+for frames and checks that need a physical terminal.
+
+### Pick from a list with a widget
+
+A widget is a value in your state. Your `update/2` passes it events, and its
+own update returns the new value plus messages, here `{:selected, item}` on
+Enter. Your `view/1` places its frame. Save this as `picker.exs`.
+
+```elixir
+defmodule Picker do
+  use TermUI.Elm
+
+  alias TermUI.{Command, Event, Frame}
+  alias TermUI.Widget.List, as: Choices
+
+  def init(opts) do
+    choices = Choices.init(items: ["Elixir", "Erlang", "Gleam"])
+    %{choices: choices, picked: "nothing", size: Keyword.fetch!(opts, :dimensions)}
+  end
+
+  def event_to_msg(%Event.Text{text: text}, _state) when text in ["q", "Q"], do: {:msg, :quit}
+  def event_to_msg(event, _state), do: {:msg, {:choices, event}}
+
+  def update(:quit, state), do: {state, [Command.shutdown()]}
+
+  def update({:choices, event}, state) do
+    {choices, messages} = Choices.update(event, state.choices)
+    picked = for {:selected, item} <- messages, reduce: state.picked, do: (_ -> item)
+    %{state | choices: choices, picked: picked}
+  end
+
+  def view(%{choices: choices, picked: picked, size: {width, height}}) do
+    Frame.from_rows(["Up/Down, Enter to pick, Q to quit", "Picked: #{picked}"], width, height)
+    |> Frame.overlay(Choices.view(choices, {width - 2, 3}), 3, 4)
+  end
+end
+
+TermUI.run(Picker)
+```
+
+The list appears under the help line with `> Elixir` highlighted. Press Down
+and Enter, and the second line reads `Picked: Erlang`. `Frame.overlay/4` takes
+a one-based column, then a row. TermUI ships text inputs, tables, trees, menus,
+command palettes, dialogs, charts, and more; the
+[Pure widgets guide](https://hexdocs.pm/term_ui/2.0.0-rc.2/widgets.html) lists
+them, and [Widget recipes](https://hexdocs.pm/term_ui/2.0.0-rc.2/widget-recipes.html)
+covers focus, forms, mouse, and selection.
+
+### Load data without freezing the UI
+
+`Command.async/2` runs a function in a separate process and maps its result to
+a message. `Command.timer/2` delivers a message later. Here a one-second job
+runs while a timer updates the screen every 250 ms. Save this as `report.exs`.
+
+```elixir
+defmodule Report do
+  use TermUI.Elm
+
+  alias TermUI.{Command, Event, Frame}
+
+  def init(opts) do
+    state = %{status: "Loading...", ticks: 0, size: Keyword.fetch!(opts, :dimensions)}
+    load_total = fn -> Process.sleep(1_000); Enum.sum(1..100) end
+    {state, [Command.async(load_total, &{:loaded, &1}), Command.timer(250, :tick)]}
+  end
+
+  def event_to_msg(%Event.Text{text: text}, _state) when text in ["q", "Q"], do: {:msg, :quit}
+  def event_to_msg(_event, _state), do: :ignore
+
+  def update(:tick, %{status: "Loading..."} = state),
+    do: {%{state | ticks: state.ticks + 1}, [Command.timer(250, :tick)]}
+
+  def update(:tick, state), do: state
+  def update({:loaded, {:ok, total}}, state), do: %{state | status: "Total: #{total}"}
+  def update({:loaded, {:error, reason}}, state), do: %{state | status: "Failed: #{inspect(reason)}"}
+  def update(:quit, state), do: {state, [Command.shutdown()]}
+
+  def view(%{status: status, ticks: ticks, size: {width, height}}) do
+    Frame.from_rows([status, "Waited #{ticks * 250} ms", "Q: quit"], width, height)
+  end
+end
+
+TermUI.run(Report)
+```
+
+The screen shows `Loading...` while `Waited` counts up, then `Total: 5050`. The
+final wait is about 750 or 1000 ms, depending on timing. The runtime wraps the
+function's return as `{:ok, value}`, or a raise, throw, or exit as
+`{:error, reason}`, so a function that itself returns `{:ok, value}` reaches
+the mapper as `{:ok, {:ok, value}}`. For a token stream, pair
+`TermUI.Stream.ProducerAdapter` with `TermUI.Widget.Stream`; the adapter allows
+one unacknowledged batch at a time and the widget counts dropped items. See
+[`TermUI.Command`](https://hexdocs.pm/term_ui/2.0.0-rc.2/TermUI.Command.html).
+
+### Show Markdown and a diff side by side
+
+`TermUI.Layout` splits a rectangle into tracks, and `Layout.place/3` draws a
+child frame into one. Widgets render without a runtime, so this script prints
+the frame as text. Save it as `panes.exs`.
+
+```elixir
+alias TermUI.{Frame, Layout}
+alias TermUI.Widget.{DiffViewer, MarkdownViewer}
+
+notes = """
+# Release notes
+
+- Faster **startup**
+- Fixed resize
+"""
+
+markdown = MarkdownViewer.init(content: notes)
+diff = DiffViewer.init(before: "timeout: 5\nretries: 1", after: "timeout: 10\nretries: 1")
+
+[left, right] = Layout.row(Layout.new({64, 5}), [Layout.fill(), Layout.fill()], gap: 2)
+
+frame =
+  Frame.new(64, 5)
+  |> Layout.place(MarkdownViewer.view(markdown, Layout.dimensions(left)), left)
+  |> Layout.place(DiffViewer.view(diff, Layout.dimensions(right)), right)
+
+for row <- 1..frame.height, do: IO.puts(String.trim_trailing(Frame.row_text(frame, row)))
+```
+
+It prints:
+
+```text
+Release notes                    --- before
+                                 +++ after
+• Faster startup                    1      -timeout: 5
+• Fixed resize                           1 +timeout: 10
+                                    2    2  retries: 1
+```
+
+In a terminal, the heading, bold text, and diff lines are styled. Both viewers
+scroll with the arrow keys; the Markdown viewer returns `{:copy, code}` for a
+focused code block, and the diff viewer switches to a split view with S. Layout rectangles are
+zero-based, like mouse coordinates.
+[Markdown and diffs](https://hexdocs.pm/term_ui/2.0.0-rc.2/markdown-and-diffs.html)
+covers streaming Markdown and syntax highlighting.
+
+### Serve the application over SSH
+
+`TermUI.Backend.SSH.Channel` runs one isolated runtime per SSH session inside
+an OTP `:ssh` daemon. Your daemon owns host keys, authentication, and limits.
+This script reuses `Counter` from `lib/counter.ex`. It creates a host key under
+the system temp directory, listens on `127.0.0.1:2222` only, and accepts the
+user `demo` with the password in `TERM_UI_SSH_PASSWORD`. It needs
+`ssh-keygen`. Save it as `ssh.exs` and run
+`TERM_UI_SSH_PASSWORD=choose-one mix run ssh.exs`.
+
+```elixir
+password = System.fetch_env!("TERM_UI_SSH_PASSWORD")
+host_dir = Path.join(System.tmp_dir!(), "term_ui_ssh_host")
+key = Path.join(host_dir, "ssh_host_ed25519_key")
+File.mkdir_p!(host_dir)
+unless File.exists?(key), do: {_, 0} = System.cmd("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key])
+
+{:ok, _} = Application.ensure_all_started(:ssh)
+
+{:ok, _daemon} =
+  :ssh.daemon({127, 0, 0, 1}, 2222,
+    system_dir: String.to_charlist(host_dir),
+    user_passwords: [{~c"demo", String.to_charlist(password)}],
+    ssh_cli: {TermUI.Backend.SSH.Channel, [Counter, [runtime_options: []]]}
   )
 
-TermUI.Runtime.shutdown(runtime)
+IO.puts("Listening on 127.0.0.1:2222. Connect with: ssh -p 2222 demo@127.0.0.1")
+Process.sleep(:infinity)
 ```
 
-Backend sizes use terminal order `{rows, columns}`, so this backend has 8 rows
-and 40 columns. Applications receive the same size as `{columns, rows}`.
-`TermUI.Runtime` also sends messages to a running application, forces a full
-redraw, and reports capabilities. `TermUI.Runtime.info/1` returns the
-application state, dimensions, and render count. `TermUI.Runtime.shutdown/2`
-stops with a reason, like `Command.shutdown/1`.
+From another terminal, run `ssh -p 2222 demo@127.0.0.1` and enter the
+password. The counter appears in the SSH session at that terminal's size, and Q
+ends only that session. Stop the daemon with Ctrl+C twice. The channel options
+are a keyword list in a list, so keep the inner brackets. For an SSH server you
+already run, `TermUI.Backend.SSH.start_session/2` drives a session directly. The
+[Backend contract](https://hexdocs.pm/term_ui/2.0.0-rc.2/backend.html#ssh-sessions)
+covers both, and the
+[Browser backend](https://hexdocs.pm/term_ui/2.0.0-rc.2/web.html) guide serves
+the same application over WebSockets.
 
-`TermUI.Test.DeterministicBackend` captures complete frames and final shutdown
-state. It supports normalized event and resize injection without a terminal or
-TTY NIF. See the [backend guide](guides/backend.md).
+## When to use something else
 
-Raw mode needs OTP 28 or later. TTY mode is the fallback when raw mode is not
-available. `TermUI.Backend.SSH` runs one isolated v2 runtime for each remote
-session. Applications that own an SSH server can use its direct session API.
-OTP SSH daemons can use `TermUI.Backend.SSH.Channel` as their `:ssh_cli`
-callback. The host keeps control of authentication and session limits.
+- Stay on [TermUI 1.0.0](https://hexdocs.pm/term_ui/1.0.0/) when your
+  application uses the 1.x component processes (`TermUI.Component`) or the
+  plural `TermUI.Widgets` modules and you need a stable release now. 2.0
+  removes them.
+- Use `IO.ANSI` from Elixir's standard library when a script only prints
+  colored output once and reads no keys.
+- If you depend on a global theme registry, a constraint layout solver, or
+  development hot reload, read
+  [Removed and deferred features](https://hexdocs.pm/term_ui/2.0.0-rc.2/removed-and-deferred.html)
+  first: 2.0 does not include them.
 
-### Optional local TTY NIF
+## Documentation
 
-`TERM_UI_TTY_NIF` controls the native build:
+Start here:
 
-- `auto` is the default. It builds the NIF from source when `make` and a C
-  compiler are available. If a tool is absent, it uses the pure BEAM TTY
-  fallback.
-- `source` requires a source build. A build error names each missing tool and
-  identifies the non-native backend paths.
-- `disabled` does not build the NIF. Use this mode for SSH servers, tests, and
-  installations that use `backend: :tty`.
+- [Getting started](https://hexdocs.pm/term_ui/2.0.0-rc.2/getting-started.html): run the example counter and follow one event through it.
+- [Example lessons](https://hexdocs.pm/term_ui/2.0.0-rc.2/examples.html): four example applications, from a counter to browser and shell hosts.
+- [Guide index](https://hexdocs.pm/term_ui/2.0.0-rc.2/guide-index.html): every guide, including maintainer and release notes.
+- [`TermUI.Elm`](https://hexdocs.pm/term_ui/2.0.0-rc.2/TermUI.Elm.html): the application callbacks and return values.
 
-The NIF loads only when the local raw backend needs the native control-flag
-fallback. It does not load when the runtime uses the TTY, SSH, deterministic,
-or another custom backend. TermUI does not ship precompiled NIF artifacts.
-This policy keeps platform binaries out of the package and uses the existing
-pure BEAM TTY backend when a source build is not available.
+Build an application:
 
-## Documents
+- [Pure widgets](https://hexdocs.pm/term_ui/2.0.0-rc.2/widgets.html): every supplied widget and its messages.
+- [Clipboard, selection, and mouse](https://hexdocs.pm/term_ui/2.0.0-rc.2/interaction.html): input normalization with `TermUI.Input`, mouse routing, and copy.
+- [Testing](https://hexdocs.pm/term_ui/2.0.0-rc.2/testing.html): deterministic tests and physical terminal checks.
 
-- [Guide index](guides/README.md)
-- [Getting started](guides/getting-started.md)
-- [Ordered example lessons](guides/examples.md)
-- [Testing](guides/testing.md)
-- [Share examples and ask for help](guides/community.md)
-- [Architecture](guides/architecture.md)
-- [UI context decision](guides/ui-context.md)
-- [Backend contract](guides/backend.md)
-- [Pure widgets](guides/widgets.md)
-- [Widget migration parity](guides/widget-parity.md)
-- [Clipboard, selection, and mouse](guides/interaction.md)
-- [Markdown and diff viewers](guides/markdown-and-diffs.md)
-- [Advanced feature parity](guides/feature-parity.md)
-- [Package quality](guides/package-quality.md)
-- [Publishing](guides/publishing.md)
-- [Repository layout](guides/repository-layout.md)
-- [Physical terminal checks](guides/terminal-checks.md)
-- [Removed and deferred features](guides/removed-and-deferred.md)
-- [Migration from 1.x to 2.0](guides/migration-2.0.md)
-- [Interactive showcase](guides/showcase.md)
-- [Runnable showcase application](https://github.com/agentjido/term_ui/blob/main/examples/showcase/README.md)
-- [Counter example](https://github.com/agentjido/term_ui/tree/main/examples/iex_counter)
-- [All examples](https://github.com/agentjido/term_ui/blob/main/examples/README.md)
+Choose a host:
 
-## Local Documentation
+- [Backend contract](https://hexdocs.pm/term_ui/2.0.0-rc.2/backend.html): local, SSH, and custom backends, and the NIF policy.
+- [Browser backend](https://hexdocs.pm/term_ui/2.0.0-rc.2/web.html): the WebSocket protocol and shipped browser client.
+- [Optional terminal sessions](https://hexdocs.pm/term_ui/2.0.0-rc.2/terminal-session.html): run a shell inside an application.
 
-Run `mix docs` to generate HTML and Markdown documentation in `doc/`, including Markdown pages and `llms.txt`.
+Move from 1.x:
+
+- [Migration from 1.x to 2.0](https://hexdocs.pm/term_ui/2.0.0-rc.2/migration-2-0.html): public replacements for each 1.x API.
+- [Widget migration parity](https://hexdocs.pm/term_ui/2.0.0-rc.2/widget-parity.html): the 2.0 replacement for each 1.x widget.
+
+## Versions and support
+
+- Current release: 2.0.0-rc.2, installed with `{:term_ui, "== 2.0.0-rc.2"}`.
+  The stable release is 1.0.0. TermUI follows Semantic Versioning; release
+  candidates may still change APIs before 2.0.0.
+- Supported: Elixir 1.18.4 or later, below 2.0, on OTP 28 and 29. CI tests
+  Elixir 1.18.4, 1.19, and 1.20 on OTP 28, and Elixir 1.20 on OTP 29.
+- Maintenance: `main` gets 2.0 features and fixes. The 1.x line gets fixes on
+  [`maint/1.x`](https://github.com/agentjido/term_ui/tree/maint/1.x); no end
+  date has been announced.
+- Security: TermUI does not yet publish a private reporting route. Release
+  notes are in the [changelog](https://hexdocs.pm/term_ui/2.0.0-rc.2/changelog.html).
+
+## Community and contributing
+
+- [Join the Jido Discord](https://jido.run/discord)
+- [Report an issue](https://github.com/agentjido/term_ui/issues)
+- [Contributing](https://github.com/agentjido/term_ui/blob/main/CONTRIBUTING.md)
+- [Share examples and ask for help](https://hexdocs.pm/term_ui/2.0.0-rc.2/community.html)
 
 ## License
 
-TermUI uses the MIT License. The repository includes the license text.
+[MIT](https://github.com/agentjido/term_ui/blob/main/LICENSE)
