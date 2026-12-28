@@ -469,11 +469,14 @@ Move from 1.x:
   candidates may still change APIs before 2.0.0.
 - Supported: Elixir 1.18.4 or later, below 2.0, on OTP 28 and 29. CI tests
   Elixir 1.18.4, 1.19, and 1.20 on OTP 28, and Elixir 1.20 on OTP 29.
-- Maintenance: `main` gets 2.0 features and fixes. The 1.x line gets fixes on
-  [`maint/1.x`](https://github.com/agentjido/term_ui/tree/maint/1.x); no end
-  date has been announced.
-- Security: TermUI does not yet publish a private reporting route. Release
-  notes are in the [changelog](https://hexdocs.pm/term_ui/2.0.0-rc.2/changelog.html).
+- Maintenance: `main` gets 2.0 features and fixes. The 1.x line, on
+  [`maint/1.x`](https://github.com/agentjido/term_ui/tree/maint/1.x), gets bug
+  and security fixes until 2.0.0 ships, then security fixes only for 6 months.
+- Report security issues through
+  [GitHub private vulnerability reporting](https://github.com/agentjido/term_ui/security/advisories/new),
+  as described in the
+  [security policy](https://github.com/agentjido/term_ui/blob/main/SECURITY.md).
+  Release notes are in the [changelog](https://hexdocs.pm/term_ui/2.0.0-rc.2/changelog.html).
 
 ## Community and contributing
 
