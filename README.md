@@ -472,10 +472,8 @@ Move from 1.x:
 - Maintenance: `main` gets 2.0 features and fixes. The 1.x line, on
   [`maint/1.x`](https://github.com/agentjido/term_ui/tree/maint/1.x), gets bug
   and security fixes until 2.0.0 ships, then security fixes only for 6 months.
-- Report security issues through
-  [GitHub private vulnerability reporting](https://github.com/agentjido/term_ui/security/advisories/new),
-  as described in the
-  [security policy](https://github.com/agentjido/term_ui/blob/main/SECURITY.md).
+- Report security issues through [GitHub private vulnerability reporting](https://github.com/agentjido/term_ui/security/advisories/new),
+  as the [security policy](https://github.com/agentjido/term_ui/blob/main/SECURITY.md) describes.
   Release notes are in the [changelog](https://hexdocs.pm/term_ui/2.0.0-rc.2/changelog.html).
 
 ## Community and contributing
