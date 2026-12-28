@@ -40,7 +40,7 @@ defmodule TermUI.Backend.SSH do
       :ssh.daemon(port,
         system_dir: system_dir,
         pwdfun: password_fun,
-        ssh_cli: {TermUI.Backend.SSH.Channel, [MyApp, runtime_options: []]}
+        ssh_cli: {TermUI.Backend.SSH.Channel, [MyApp, [runtime_options: []]]}
       )
 
   Output is bounded to one in-flight frame and one waiting frame. A new frame
