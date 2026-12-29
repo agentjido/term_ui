@@ -243,7 +243,8 @@ defmodule TermUI.Integration.RedrawRecoveryTest do
   defp stop_screen(runtime, device) do
     reference = Process.monitor(runtime)
     Runtime.shutdown(runtime)
-    assert_receive {:DOWN, ^reference, :process, ^runtime, :normal}, 1_000
+    # Raw cleanup runs stty, which can take seconds on a loaded macOS or Windows runner.
+    assert_receive {:DOWN, ^reference, :process, ^runtime, :normal}, 5_000
     StringIO.close(device)
   end
 

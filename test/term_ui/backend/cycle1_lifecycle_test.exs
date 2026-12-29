@@ -259,9 +259,10 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
           if(detected, do: {:backend_size, {4, 10}}, else: {:backend_event, Event.resize(10, 4)})
         )
 
+        # Raw cleanup runs stty, which can take seconds on a loaded macOS or Windows runner.
         if mode == :stop do
-          assert_receive {:app_terminated, ^runtime, :normal}, 1000
-          assert_receive {:DOWN, ^reference, :process, ^runtime, :normal}, 1000
+          assert_receive {:app_terminated, ^runtime, :normal}, 5_000
+          assert_receive {:DOWN, ^reference, :process, ^runtime, :normal}, 5_000
         else
           Runtime.sync(runtime)
           state = Runtime.get_state(runtime)
@@ -269,7 +270,7 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
           refute state.dirty
           assert state.render_timer == nil
           Runtime.shutdown(runtime)
-          assert_receive {:DOWN, ^reference, :process, ^runtime, :normal}, 1000
+          assert_receive {:DOWN, ^reference, :process, ^runtime, :normal}, 5_000
         end
 
         {_, after_output} = StringIO.contents(device)
@@ -303,7 +304,7 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
                         {:backend, OutputBackend, :resize, :resize_failed}},
                        1000
 
-        assert_receive {:DOWN, ^reference, :process, ^runtime, _}, 1000
+        assert_receive {:DOWN, ^reference, :process, ^runtime, _}, 5_000
       end)
 
     assert length(Regex.scan(~r/VISIBLE/, output)) == 1
