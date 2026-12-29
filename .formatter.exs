@@ -2,7 +2,6 @@
 [
   inputs: [
     "{mix,.formatter,.plumbline}.exs",
-    "checks/**/*.exs",
     "{config,lib,test}/**/*.{ex,exs}",
     "examples/iex_counter/{mix,run}.exs",
     "examples/iex_counter/{lib,test}/**/*.{ex,exs}",
