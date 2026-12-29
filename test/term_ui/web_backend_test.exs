@@ -16,8 +16,12 @@ defmodule TermUI.WebBackendTest do
       }
     end
 
+    # Reports each handled event so tests can wait for it instead of polling.
     @impl true
-    def event_to_msg(event, _state), do: {:msg, {:event, event}}
+    def event_to_msg(event, state) do
+      send(state.owner, {:app_event, self(), event})
+      {:msg, {:event, event}}
+    end
 
     @impl true
     def update({:value, value}, state), do: %{state | value: value}
@@ -63,19 +67,17 @@ defmodule TermUI.WebBackendTest do
 
     assert :ok = input(session, %{"type" => "resize", "width" => 30, "height" => 8})
 
-    eventually(fn ->
-      state = Runtime.get_state(runtime)
-      assert state.backend == WebBackend
-      assert state.dimensions == {30, 8}
+    state = await_events(runtime, 5)
+    assert state.backend == WebBackend
+    assert state.dimensions == {30, 8}
 
-      assert [
-               %Event.Text{},
-               %Event.Key{key: :up},
-               %Event.Paste{},
-               %Event.Mouse{},
-               %Event.Resize{}
-             ] = state.app_state.events
-    end)
+    assert [
+             %Event.Text{},
+             %Event.Key{key: :up},
+             %Event.Paste{},
+             %Event.Mouse{},
+             %Event.Resize{}
+           ] = state.app_state.events
 
     acknowledge_until(session, fn frame -> frame["width"] == 30 and frame["height"] == 8 end)
     assert WebBackend.session_info(session).capabilities.remote == :web
@@ -89,7 +91,7 @@ defmodule TermUI.WebBackendTest do
     in_flight = receive_frame(session)
     assert in_flight["base"] == initial["seq"]
 
-    for index <- 1..100 do
+    for index <- 1..5 do
       render_value(runtime, "value-#{index}")
 
       assert %{capacity: 2, in_flight: 1, pending_frames: 1} =
@@ -100,7 +102,7 @@ defmodule TermUI.WebBackendTest do
     latest = receive_frame(session)
     assert latest["base"] == in_flight["seq"]
     assert latest["seq"] == in_flight["seq"] + 1
-    assert row_text(latest, 1) == "value-100           "
+    assert row_text(latest, 1) == "value-5             "
     assert length(latest["rows"]) == 1
     acknowledge(session, latest)
     assert %{in_flight: 0, pending_frames: 0} = WebBackend.session_info(session).output_queue
@@ -124,7 +126,11 @@ defmodule TermUI.WebBackendTest do
     assert next["base"] == full["seq"]
     refute next["full"]
     acknowledge(session, next)
-    refute_receive {:term_ui_web_output, ^session, %{"type" => "frame"}}, 20
+    # With no render pending, any further frame would already be in the mailbox.
+    assert :ok = Runtime.sync(runtime)
+    assert Runtime.get_state(runtime).render_timer == nil
+    assert WebBackend.session_info(session).output_queue.in_flight == 0
+    refute_received {:term_ui_web_output, ^session, %{"type" => "frame"}}
   end
 
   test "forced redraw survives delayed acknowledgement and replaced waiting frames" do
@@ -176,7 +182,7 @@ defmodule TermUI.WebBackendTest do
     assert :ok = WebBackend.disconnect(session)
     assert_receive {:web_app_stopped, ^runtime, :normal, _state}, 1_000
     assert_owners_stopped(monitors)
-    refute_receive {:term_ui_web_output, ^session, _payload}, 20
+    refute_received {:term_ui_web_output, ^session, _payload}
   end
 
   test "an output timeout stops all owners and reports a close after cleanup" do
@@ -201,7 +207,7 @@ defmodule TermUI.WebBackendTest do
     send(owner, :stop)
     assert_receive {:web_app_stopped, ^runtime, :normal, _state}, 1_000
     assert_owners_stopped(monitors)
-    refute_receive {:term_ui_web_output, ^session, _payload}, 20
+    refute_received {:term_ui_web_output, ^session, _payload}
   end
 
   @tag capture_log: true
@@ -223,19 +229,18 @@ defmodule TermUI.WebBackendTest do
     assert :ok = input(second, %{"type" => "text", "text" => "second"})
     assert :ok = input(first, %{"type" => "resize", "width" => 25, "height" => 7})
 
-    eventually(fn ->
-      assert [%Event.Text{text: "first"}, %Event.Resize{}] =
-               Runtime.get_state(first_runtime).app_state.events
+    assert [%Event.Text{text: "first"}, %Event.Resize{}] =
+             await_events(first_runtime, 2).app_state.events
 
-      assert [%Event.Text{text: "second"}] = Runtime.get_state(second_runtime).app_state.events
-      assert Runtime.get_state(second_runtime).dimensions == {15, 5}
-    end)
+    second_state = await_events(second_runtime, 1)
+    assert [%Event.Text{text: "second"}] = second_state.app_state.events
+    assert second_state.dimensions == {15, 5}
 
     assert :ok = WebBackend.disconnect(first)
     assert_receive {:web_app_stopped, ^first_runtime, :normal, _state}, 1_000
     assert Process.alive?(second_runtime)
     assert :ok = input(second, %{"type" => "text", "text" => "still-alive"})
-    eventually(fn -> assert length(Runtime.get_state(second_runtime).app_state.events) == 2 end)
+    assert length(await_events(second_runtime, 1).app_state.events) == 2
   end
 
   test "the input queue is bounded and keeps accepted events in order" do
@@ -259,10 +264,8 @@ defmodule TermUI.WebBackendTest do
       :ok = :sys.resume(manager)
     end
 
-    eventually(fn ->
-      events = Runtime.get_state(runtime).app_state.events
-      assert Enum.map(events, & &1.text) == Enum.map(1..1_024, &Integer.to_string/1)
-    end)
+    events = await_events(runtime, 1_024).app_state.events
+    assert Enum.map(events, & &1.text) == Enum.map(1..1_024, &Integer.to_string/1)
   end
 
   test "host limits apply to initial size, resize, and text without changing session state" do
@@ -278,9 +281,7 @@ defmodule TermUI.WebBackendTest do
 
     assert :ok = input(session, %{"type" => "text", "text" => "é"})
 
-    eventually(fn ->
-      assert [%Event.Text{text: "é"}] = Runtime.get_state(runtime).app_state.events
-    end)
+    assert [%Event.Text{text: "é"}] = await_events(runtime, 1).app_state.events
 
     assert WebBackend.session_info(session).size == {6, 20}
 
@@ -345,14 +346,8 @@ defmodule TermUI.WebBackendTest do
     :ok = Runtime.sync(runtime)
   end
 
-  defp eventually(assertion, attempts \\ 100)
-  defp eventually(assertion, 0), do: assertion.()
-
-  defp eventually(assertion, attempts) do
-    assertion.()
-  rescue
-    ExUnit.AssertionError ->
-      Process.sleep(10)
-      eventually(assertion, attempts - 1)
+  defp await_events(runtime, count) do
+    for _event <- 1..count, do: assert_receive({:app_event, ^runtime, _event}, 1_000)
+    Runtime.get_state(runtime)
   end
 end

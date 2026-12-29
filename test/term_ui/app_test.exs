@@ -1,6 +1,9 @@
 defmodule TermUI.AppTest do
   use ExUnit.Case, async: true
 
+  # Runtime failure tests log crash reports.
+  @moduletag :capture_log
+
   alias TermUI.{App, Command, Frame, Runtime}
   alias TermUI.Test.DeterministicBackend
 

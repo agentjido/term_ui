@@ -1,5 +1,10 @@
 defmodule TermUI.Backend.Cycle1LifecycleTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
+
+  # Backend failure tests log crash reports.
+  @moduletag :capture_log
+
+  import ExUnit.CaptureIO
 
   alias TermUI.Backend.{Manager, Raw, SSH, TTY}
   alias TermUI.{Command, Event, Frame, Runtime}
@@ -88,7 +93,7 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
     :ok
   end
 
-  test "a finite cleanup beyond five seconds finishes before application termination" do
+  test "cleanup waits without a call timeout and finishes before application termination" do
     {:ok, runtime} =
       TermUI.start_link(App,
         test_owner: self(),
@@ -99,15 +104,27 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
 
     Runtime.sync(runtime)
     reference = Process.monitor(runtime)
+
+    # A cleanup longer than GenServer's default five-second call timeout must not be
+    # cut off, so the runtime's close call must not have a timeout.
+    :erlang.trace_pattern({GenServer, :call, 3}, true, [:local])
+    on_exit(fn -> :erlang.trace_pattern({GenServer, :call, 3}, false, [:local]) end)
+    :erlang.trace(runtime, true, [:call])
     Runtime.shutdown(runtime)
     assert_receive {:cleanup_entered, manager}, 1000
-    refute_receive {:app_terminated, ^runtime, _}, 5100
-    assert Process.alive?(manager)
+
+    assert_receive {:trace, ^runtime, :call,
+                    {GenServer, :call, [^manager, {:close, :normal}, :infinity]}},
+                   1000
+
+    :erlang.trace(runtime, false, [:call])
+    refute_received {:app_terminated, ^runtime, _}
+    assert Process.alive?(runtime)
     send(manager, :release_cleanup)
     assert_receive {:cleanup_completed, ^manager}, 1000
     assert_receive {:app_terminated, ^runtime, :normal}, 1000
     assert_receive {:DOWN, ^reference, :process, ^runtime, :normal}, 1000
-    refute_receive {:cleanup_entered, _}, 20
+    refute_received {:cleanup_entered, _}
   end
 
   test "close reports manager death as failure rather than successful cleanup" do
@@ -140,9 +157,12 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
       Runtime.send_message(runtime, :refresh)
       Runtime.sync(runtime)
       reference = Process.monitor(runtime)
+      session_reference = Process.monitor(session)
+      :erlang.trace(session, true, [:receive])
       SSH.stop_session(session)
-      refute_receive {:app_terminated, ^runtime, _}, 30
-      state = wait_for_shutdown(session)
+      state = await_shutdown_call(session)
+      # The runtime stays in cleanup while the session holds its shutdown call.
+      refute_received {:app_terminated, ^runtime, _}
       assert state.in_flight.kind == held
       assert is_binary(state.cleanup)
       refute state.cleanup_sent?
@@ -150,8 +170,10 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
       SSH.ack_output(session, token, :ok)
       {frame_token, frame} = output(session)
       refute frame =~ "\e[?1049l"
-      assert :sys.get_state(session).in_flight.kind == :frame
-      refute_receive {:app_terminated, ^runtime, _}, 30
+      state = :sys.get_state(session)
+      assert state.in_flight.kind == :frame
+      assert state.shutdown_waiter != nil
+      refute_received {:app_terminated, ^runtime, _}
       SSH.ack_output(session, frame_token, :ok)
       {cleanup_token, cleanup} = output(session)
       assert cleanup =~ "\e[?1049l"
@@ -163,7 +185,8 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
       assert state.shutdown_waiter == nil
       SSH.ack_output(session, cleanup_token, :ok)
       assert_receive {:term_ui_ssh_closed, ^session, :normal}, 1000
-      refute_receive {:term_ui_ssh_output, ^session, _, ^cleanup}, 20
+      assert_receive {:DOWN, ^session_reference, :process, ^session, :normal}, 1000
+      refute_received {:term_ui_ssh_output, ^session, _, ^cleanup}
     end
   end
 
@@ -176,17 +199,20 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
           end
         end)
 
-      {session, runtime} = start_ssh(owner: owner, output_timeout: 1000)
+      {session, runtime} = start_ssh(owner: owner, output_timeout: 10_000)
       {token, _} = output(session)
       Runtime.sync(runtime)
       reference = Process.monitor(runtime)
       session_reference = Process.monitor(session)
+      :erlang.trace(session, true, [:receive])
       SSH.stop_session(session)
-      refute_receive {:app_terminated, ^runtime, _}, 20
-      assert wait_for_shutdown(session).shutdown_waiter != nil
+      assert await_shutdown_call(session).shutdown_waiter != nil
+      refute_received {:app_terminated, ^runtime, _}
 
+      # The timeout case delivers the output timer message for the in-flight write.
+      # SSHTest covers the timer itself.
       case failure do
-        :timeout -> :ok
+        :timeout -> send(session, {:output_timeout, token})
         :writer_error -> SSH.ack_output(session, token, {:error, :writer_failed})
         :disconnect -> SSH.disconnect(session, :gone)
         :owner_death -> Process.exit(owner, :kill)
@@ -195,7 +221,7 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
       assert_receive {:app_terminated, ^runtime, {:backend, SSH, :shutdown, _}}, 2000
       assert_receive {:DOWN, ^reference, :process, ^runtime, _}, 1000
       assert_receive {:DOWN, ^session_reference, :process, ^session, :normal}, 1000
-      refute_receive {:term_ui_ssh_output, ^session, _, _}, 20
+      refute_received {:term_ui_ssh_output, ^session, _, _}
       send(owner, :stop)
     end
   end
@@ -259,23 +285,28 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
   end
 
   test "resize failure stops without an extra frame" do
-    {:ok, runtime} =
-      TermUI.start_link(App,
-        test_owner: self(),
-        backend: {OutputBackend, implementation: TTY, fail_resize: true, size: {3, 8}},
-        backend_opts: [size_poll_interval: :disabled],
-        suppress_logger: false
-      )
+    output =
+      capture_io(fn ->
+        {:ok, runtime} =
+          TermUI.start_link(App,
+            test_owner: self(),
+            backend: {OutputBackend, implementation: TTY, fail_resize: true, size: {3, 8}},
+            backend_opts: [size_poll_interval: :disabled],
+            suppress_logger: false
+          )
 
-    Runtime.sync(runtime)
-    reference = Process.monitor(runtime)
-    send(runtime, {:backend_event, Event.resize(10, 4)})
+        Runtime.sync(runtime)
+        reference = Process.monitor(runtime)
+        send(runtime, {:backend_event, Event.resize(10, 4)})
 
-    assert_receive {:app_terminated, ^runtime,
-                    {:backend, OutputBackend, :resize, :resize_failed}},
-                   1000
+        assert_receive {:app_terminated, ^runtime,
+                        {:backend, OutputBackend, :resize, :resize_failed}},
+                       1000
 
-    assert_receive {:DOWN, ^reference, :process, ^runtime, _}, 1000
+        assert_receive {:DOWN, ^reference, :process, ^runtime, _}, 1000
+      end)
+
+    assert length(Regex.scan(~r/VISIBLE/, output)) == 1
   end
 
   defp start_ssh(opts) do
@@ -296,20 +327,13 @@ defmodule TermUI.Backend.Cycle1LifecycleTest do
     {session, SSH.session_info(session).runtime}
   end
 
-  defp wait_for_shutdown(session, attempts \\ 100) do
-    state = :sys.get_state(session)
+  # Waits for the traced session to receive the runtime's backend shutdown call.
+  defp await_shutdown_call(session) do
+    assert_receive {:trace, ^session, :receive, {:"$gen_call", _from, {:backend_shutdown, _}}},
+                   1000
 
-    cond do
-      state.shutdown_waiter != nil ->
-        state
-
-      attempts == 0 ->
-        flunk("backend shutdown was not queued")
-
-      true ->
-        Process.sleep(10)
-        wait_for_shutdown(session, attempts - 1)
-    end
+    :erlang.trace(session, false, [:receive])
+    :sys.get_state(session)
   end
 
   defp output(session) do

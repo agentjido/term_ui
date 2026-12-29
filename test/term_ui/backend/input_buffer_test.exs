@@ -1,15 +1,11 @@
 defmodule TermUI.Backend.InputBufferTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias TermUI.Backend.InputBuffer
   alias TermUI.Terminal.EscapeParser
 
-  setup do
-    # Clear rate limits between tests
-    InputBuffer.clear_rate_limits()
-    :ok
-  end
-
+  # Overflow warnings are rate limited per source in a shared table, so each test
+  # logs under its own source and can run alongside other modules.
   describe "max_size/0" do
     test "returns 1024" do
       assert InputBuffer.max_size() == 1024
@@ -92,7 +88,7 @@ defmodule TermUI.Backend.InputBufferTest do
 
       log =
         capture_log(fn ->
-          InputBuffer.apply_limit(buffer, source: :test_first)
+          InputBuffer.apply_limit(buffer, source: make_ref())
         end)
 
       assert log =~ "Input buffer overflow"
@@ -102,11 +98,12 @@ defmodule TermUI.Backend.InputBufferTest do
 
     test "rate limits logging for same source" do
       buffer = String.duplicate("x", 2000)
+      source = make_ref()
 
       # First call should log
       log1 =
         capture_log(fn ->
-          InputBuffer.apply_limit(buffer, source: :test_rate_limit)
+          InputBuffer.apply_limit(buffer, source: source)
         end)
 
       assert log1 =~ "Input buffer overflow"
@@ -114,10 +111,10 @@ defmodule TermUI.Backend.InputBufferTest do
       # Immediate second call should NOT log
       log2 =
         capture_log(fn ->
-          InputBuffer.apply_limit(buffer, source: :test_rate_limit)
+          InputBuffer.apply_limit(buffer, source: source)
         end)
 
-      assert log2 == ""
+      refute log2 =~ inspect(source)
     end
 
     test "different sources log independently" do
@@ -125,12 +122,12 @@ defmodule TermUI.Backend.InputBufferTest do
 
       log1 =
         capture_log(fn ->
-          InputBuffer.apply_limit(buffer, source: :source_a)
+          InputBuffer.apply_limit(buffer, source: make_ref())
         end)
 
       log2 =
         capture_log(fn ->
-          InputBuffer.apply_limit(buffer, source: :source_b)
+          InputBuffer.apply_limit(buffer, source: make_ref())
         end)
 
       assert log1 =~ "Input buffer overflow"
@@ -140,12 +137,14 @@ defmodule TermUI.Backend.InputBufferTest do
     test "suppresses logging when log: false" do
       buffer = String.duplicate("x", 2000)
 
+      source = make_ref()
+
       log =
         capture_log(fn ->
-          InputBuffer.apply_limit(buffer, source: :test_no_log, log: false)
+          InputBuffer.apply_limit(buffer, source: source, log: false)
         end)
 
-      assert log == ""
+      refute log =~ inspect(source)
     end
   end
 
@@ -191,7 +190,7 @@ defmodule TermUI.Backend.InputBufferTest do
             state,
             String.duplicate("y", 500),
             :input_buffer,
-            source: :append_test
+            source: make_ref()
           )
         end)
 
@@ -271,10 +270,11 @@ defmodule TermUI.Backend.InputBufferTest do
 
     test "clears rate limit state" do
       buffer = String.duplicate("x", 2000)
+      source = make_ref()
 
       # First call logs
       capture_log(fn ->
-        InputBuffer.apply_limit(buffer, source: :clear_test)
+        InputBuffer.apply_limit(buffer, source: source)
       end)
 
       # Clear limits
@@ -283,7 +283,7 @@ defmodule TermUI.Backend.InputBufferTest do
       # Should log again after clear
       log =
         capture_log(fn ->
-          InputBuffer.apply_limit(buffer, source: :clear_test)
+          InputBuffer.apply_limit(buffer, source: source)
         end)
 
       assert log =~ "Input buffer overflow"

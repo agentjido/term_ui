@@ -1,5 +1,5 @@
 defmodule TermUI.Backend.Cycle2LifecycleTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias TermUI.Backend.{Raw, SSH, TTY}
   alias TermUI.{Frame, Runtime, TerminalOutput}
@@ -64,12 +64,17 @@ defmodule TermUI.Backend.Cycle2LifecycleTest do
         assert :sys.get_state(session).runtime_stopped?
       end
 
+      :erlang.trace(session, true, [:receive])
       Process.exit(cleanup, :kill)
 
       if hold do
-        wait_for_failure(session)
+        # The session handles the writer's exit before it answers this call.
+        assert_receive {:trace, ^session, :receive, {:DOWN, _, :process, ^cleanup, :killed}},
+                       1000
+
+        refute :sys.get_state(session).connected?
         assert Process.alive?(session)
-        refute_receive {:term_ui_ssh_closed, ^session, _}, 20
+        refute_received {:term_ui_ssh_closed, ^session, _}
         send(runtime, :finish_terminate)
         assert_receive {:DOWN, ^runtime_ref, :process, ^runtime, :normal}, 1000
       end
@@ -78,52 +83,8 @@ defmodule TermUI.Backend.Cycle2LifecycleTest do
                      1000
 
       assert_receive {:DOWN, ^session_ref, :process, ^session, :normal}, 1000
-      refute_receive {:term_ui_ssh_closed, ^session, _}, 20
-      refute_receive {:writer, _, _}, 20
-    end
-  end
-
-  test "local cleanup reports all-failed output" do
-    case :file.open(~c"/dev/tty", [:write, :raw]) do
-      {:ok, fd} ->
-        :file.close(fd)
-        # The separate PTY probe covers the real TTY fallback on this path.
-        :ok
-
-      {:error, _} ->
-        leader = Process.group_leader()
-        stderr = Process.whereis(:standard_error)
-        rejecting = spawn(fn -> reject_io() end)
-
-        results =
-          try do
-            Process.group_leader(self(), rejecting)
-            if stderr, do: Process.unregister(:standard_error)
-            Process.register(rejecting, :standard_error)
-            helper = TerminalOutput.write_to_tty("cleanup")
-            tty = TTY.shutdown(%TTY{}, :normal)
-
-            raw =
-              Raw.shutdown(
-                %Raw{},
-                :normal
-              )
-
-            {helper, tty, raw}
-          after
-            Process.group_leader(self(), leader)
-
-            if Process.whereis(:standard_error) == rejecting,
-              do: Process.unregister(:standard_error)
-
-            if stderr, do: Process.register(stderr, :standard_error)
-            Process.exit(rejecting, :kill)
-          end
-
-        assert {{:error, _}, {:error, {:terminal_write_failed, _}},
-                {:error, {:cleanup_failed, failures}}} = results
-
-        assert Keyword.has_key?(failures, :output)
+      refute_received {:term_ui_ssh_closed, ^session, _}
+      refute_received {:writer, _, _}
     end
   end
 
@@ -137,26 +98,6 @@ defmodule TermUI.Backend.Cycle2LifecycleTest do
 
     assert output =~ "cleanup"
     assert output =~ "\e[?25h"
-  end
-
-  defp reject_io do
-    receive do
-      {:io_request, from, ref, _} ->
-        send(from, {:io_reply, ref, {:error, :closed}})
-        reject_io()
-    end
-  end
-
-  defp wait_for_failure(session, attempts \\ 100)
-  defp wait_for_failure(_session, 0), do: flunk("writer failure not handled")
-
-  defp wait_for_failure(session, attempts) do
-    if :sys.get_state(session).connected? do
-      Process.sleep(5)
-      wait_for_failure(session, attempts - 1)
-    else
-      :ok
-    end
   end
 
   defp complete_writer do

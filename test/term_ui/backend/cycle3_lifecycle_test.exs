@@ -1,5 +1,5 @@
 defmodule TermUI.Backend.Cycle3LifecycleTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias TermUI.Backend.{Manager, SSH}
   alias TermUI.{Command, Frame, Runtime, WebBackend}
@@ -81,10 +81,11 @@ defmodule TermUI.Backend.Cycle3LifecycleTest do
           else: assert(error == :original_init_error)
       end
 
+      # Every process that could send output has exited.
       assert_released([runtime | links])
-      refute_receive {:term_ui_ssh_output, _, _, _}, 10
-      refute_receive {:term_ui_web_output, _, _}, 10
-      refute_receive {:terminate, _, _}, 10
+      refute_received {:term_ui_ssh_output, _, _, _}
+      refute_received {:term_ui_web_output, _, _}
+      refute_received {:terminate, _, _}
     end
   end
 
@@ -114,8 +115,8 @@ defmodule TermUI.Backend.Cycle3LifecycleTest do
       Process.exit(runtime, :kill)
       assert_receive {:start_result, {:error, :killed}}, 1000
       assert_released([starter, runtime | links])
-      refute_receive {:term_ui_ssh_output, _, _, _}, 10
-      refute_receive {:term_ui_web_output, _, _}, 10
+      refute_received {:term_ui_ssh_output, _, _, _}
+      refute_received {:term_ui_web_output, _, _}
     end
   end
 
@@ -156,7 +157,8 @@ defmodule TermUI.Backend.Cycle3LifecycleTest do
 
     assert_receive {:init, runtime, _}, 1000
     assert_receive {:term_ui_ssh_output, ^session, setup, _}, 1000
-    refute_receive {:terminate, ^runtime, _}, 20
+    # Cycle1LifecycleTest checks that the shutdown call waits for this acknowledgement.
+    refute_received {:terminate, ^runtime, _}
     SSH.ack_output(session, setup, :ok)
     assert_receive {:term_ui_ssh_output, ^session, cleanup, bytes}, 1000
     assert bytes =~ "\e[?1049l"
@@ -201,11 +203,11 @@ defmodule TermUI.Backend.Cycle3LifecycleTest do
         reason = if result == :ok, do: :normal, else: cleanup_error()
         assert_receive {:terminate, ^runtime, ^reason}
       else
-        refute_receive {:terminate, _, _}, 10
+        refute_received {:terminate, _, _}
       end
 
-      refute_receive {:cleanup, _}, 10
-      refute_receive {:term_ui_run_result, _, _}, 10
+      refute_received {:cleanup, _}
+      refute_received {:term_ui_run_result, _, _}
     end
   end
 
@@ -268,7 +270,7 @@ defmodule TermUI.Backend.Cycle3LifecycleTest do
       assert_receive {:terminate, ^runtime, error}
       assert error == cleanup_error()
       assert Supervisor.which_children(supervisor) == [{Runtime, :undefined, :worker, [Runtime]}]
-      refute_receive {:init, _, _}, 20
+      refute_received {:init, _, _}
       Supervisor.stop(supervisor)
     end
   end

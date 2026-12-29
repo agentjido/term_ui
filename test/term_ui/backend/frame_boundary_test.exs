@@ -1,5 +1,5 @@
 defmodule TermUI.Backend.FrameBoundaryTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import ExUnit.CaptureIO
 
@@ -324,13 +324,16 @@ defmodule TermUI.Backend.FrameBoundaryTest do
       Process.group_leader(self(), rejecting_io)
 
       try do
-        assert {:error, {:terminal_write_failed, _}} =
-                 backend.init(
-                   size: {1, 4},
-                   alternate_screen: false,
-                   bracketed_paste: false,
-                   focus_events: false
-                 )
+        # Cleanup after the failed write falls back to standard error.
+        capture_io(:stderr, fn ->
+          assert {:error, {:terminal_write_failed, _}} =
+                   backend.init(
+                     size: {1, 4},
+                     alternate_screen: false,
+                     bracketed_paste: false,
+                     focus_events: false
+                   )
+        end)
       after
         Process.group_leader(self(), original)
         Process.exit(rejecting_io, :kill)

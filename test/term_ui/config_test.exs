@@ -1,6 +1,9 @@
 defmodule TermUI.ConfigTest do
   use ExUnit.Case, async: false
 
+  # Legacy keys log deprecation warnings.
+  @moduletag :capture_log
+
   import ExUnit.CaptureIO
   import ExUnit.CaptureLog
 

@@ -12,7 +12,7 @@ defmodule TermUI.Terminal.SignalHandlerTest do
     assert {:ok, ^owner} = SignalHandler.handle_event(:sigcont, owner)
     assert_receive :terminal_resume
     assert {:ok, ^owner} = SignalHandler.handle_event(:sigusr2, owner)
-    refute_receive :terminal_resume
+    refute_received :terminal_resume
   end
 
   test "the OTP barrier preserves the existing driver and input group" do

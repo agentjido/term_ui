@@ -61,7 +61,7 @@ defmodule TermUI.Terminal.RawModeTest do
              )
 
     assert_receive {:shell_start, {:noshell, %{mode: :raw, signals: false}}}
-    refute_receive :disable_control_flags
+    refute_received :disable_control_flags
   end
 
   test "an unavailable signals API uses the native fallback" do
@@ -111,7 +111,7 @@ defmodule TermUI.Terminal.RawModeTest do
 
     assert_receive {:shell_start, {:noshell, :raw}}
     assert_receive :ensure_tty_nif_loaded
-    refute_receive :disable_control_flags
+    refute_received :disable_control_flags
     assert_receive {:shell_start, {:noshell, :cooked}}
   end
 
@@ -140,7 +140,7 @@ defmodule TermUI.Terminal.RawModeTest do
 
     assert :ok = RawMode.resume(session, opts)
     assert_receive :disable_control_flags
-    refute_receive {:shell_start, _argument}
+    refute_received {:shell_start, _argument}
 
     assert :ok = RawMode.exit(session, opts)
     assert_receive {:shell_start, {:noshell, :cooked}}
@@ -149,7 +149,7 @@ defmodule TermUI.Terminal.RawModeTest do
 
   test "resume keeps the OTP signals API in its existing mode" do
     assert :ok = RawMode.resume(:otp_signals, tty_nif: FakeTtyNif)
-    refute_receive :disable_control_flags
+    refute_received :disable_control_flags
   end
 
   test "resume reports a native flag failure" do

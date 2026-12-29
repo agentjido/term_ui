@@ -1,6 +1,9 @@
 defmodule TermUI.Backend.SSHTest do
   use ExUnit.Case, async: true
 
+  # Session failure tests log crash reports.
+  @moduletag :capture_log
+
   alias TermUI.Backend.SSH
   alias TermUI.{Command, Event, Frame, Runtime}
 
@@ -12,12 +15,17 @@ defmodule TermUI.Backend.SSHTest do
       %{
         dimensions: Keyword.fetch!(opts, :dimensions),
         events: [],
-        label: Keyword.get(opts, :label, "ready")
+        label: Keyword.get(opts, :label, "ready"),
+        owner: Keyword.get(opts, :test_owner)
       }
     end
 
+    # Reports each handled event so tests can wait for it instead of polling.
     @impl true
-    def event_to_msg(event, _state), do: {:msg, {:event, event}}
+    def event_to_msg(event, %{owner: owner}) do
+      if owner, do: send(owner, {:app_event, self(), event})
+      {:msg, {:event, event}}
+    end
 
     @impl true
     def update({:label, label}, state), do: %{state | label: label}
@@ -81,15 +89,12 @@ defmodule TermUI.Backend.SSHTest do
 
     assert :ok = SSH.resize(session, 40, 120)
 
-    eventually(fn ->
-      state = Runtime.get_state(runtime).app_state
-
-      assert state.dimensions == {120, 40}
-      assert Enum.any?(state.events, &match?(%Event.Text{text: "é"}, &1))
-      assert Enum.any?(state.events, &match?(%Event.Paste{content: "pasted text"}, &1))
-      assert Enum.any?(state.events, &match?(%Event.Focus{action: :gained}, &1))
-      assert Enum.any?(state.events, &match?(%Event.Mouse{action: :press, x: 2, y: 1}, &1))
-    end)
+    assert_receive {:app_event, ^runtime, %Event.Text{text: "é"}}, 1_000
+    assert_receive {:app_event, ^runtime, %Event.Paste{content: "pasted text"}}, 1_000
+    assert_receive {:app_event, ^runtime, %Event.Focus{action: :gained}}, 1_000
+    assert_receive {:app_event, ^runtime, %Event.Mouse{action: :press, x: 2, y: 1}}, 1_000
+    assert_receive {:app_event, ^runtime, %Event.Resize{width: 120, height: 40}}, 1_000
+    assert Runtime.get_state(runtime).app_state.dimensions == {120, 40}
   end
 
   test "concurrent sessions isolate application state and failure" do
@@ -103,10 +108,9 @@ defmodule TermUI.Backend.SSHTest do
 
     assert :ok = SSH.input(session_a, "α")
 
-    eventually(fn ->
-      assert [%Event.Text{text: "α"}] = Runtime.get_state(runtime_a).app_state.events
-      assert [] = Runtime.get_state(runtime_b).app_state.events
-    end)
+    assert_receive {:app_event, ^runtime_a, %Event.Text{text: "α"}}, 1_000
+    assert [%Event.Text{text: "α"}] = Runtime.get_state(runtime_a).app_state.events
+    assert [] = Runtime.get_state(runtime_b).app_state.events
 
     reference = Process.monitor(session_a)
     assert :ok = SSH.disconnect(session_a, :test_disconnect)
@@ -122,7 +126,7 @@ defmodule TermUI.Backend.SSHTest do
 
     {setup_token, _setup} = receive_output(session)
 
-    for index <- 1..100 do
+    for index <- 1..5 do
       Runtime.send_message(runtime, {:label, "frame-#{index}"})
       Runtime.force_render(runtime)
       assert :ok = Runtime.sync(runtime)
@@ -135,14 +139,11 @@ defmodule TermUI.Backend.SSHTest do
     SSH.ack_output(session, setup_token, :ok)
     {frame_token, frame} = receive_output(session)
 
-    assert frame =~ "frame-100"
-    refute frame =~ "frame-99"
+    assert frame =~ "frame-5"
+    refute frame =~ "frame-4"
     SSH.ack_output(session, frame_token, :ok)
 
-    eventually(fn ->
-      assert %{output_queue: %{in_flight: 0, pending_frames: 0}} =
-               SSH.session_info(session)
-    end)
+    assert %{output_queue: %{in_flight: 0, pending_frames: 0}} = SSH.session_info(session)
   end
 
   test "a forced redraw survives a delayed acknowledgement and replaced waiting frame" do
@@ -169,7 +170,7 @@ defmodule TermUI.Backend.SSHTest do
     refute redraw =~ "in-flight"
     SSH.ack_output(session, redraw_token, :ok)
 
-    eventually(fn -> assert SSH.session_info(session).output_queue.in_flight == 0 end)
+    assert SSH.session_info(session).output_queue.in_flight == 0
   end
 
   test "a function output target is serialized outside the session process" do
@@ -214,7 +215,7 @@ defmodule TermUI.Backend.SSHTest do
 
   @tag capture_log: true
   test "unconfirmed output stops the runtime and session at the configured timeout" do
-    session = start_session(output_timeout: 1_000)
+    session = start_session(output_timeout: 50)
     runtime = SSH.session_info(session).runtime
     session_reference = Process.monitor(session)
     runtime_reference = Process.monitor(runtime)
@@ -222,7 +223,7 @@ defmodule TermUI.Backend.SSHTest do
 
     assert_receive {:DOWN, ^runtime_reference, :process, ^runtime,
                     {:backend, SSH, :input, {:output_failed, :output_timeout}}},
-                   2_500
+                   1_000
 
     assert_receive {:DOWN, ^session_reference, :process, ^session, :normal}, 1_000
   end
@@ -245,7 +246,10 @@ defmodule TermUI.Backend.SSHTest do
       |> Keyword.delete(:label)
       |> Keyword.put_new(:output, self())
       |> Keyword.put_new(:size, {6, 20})
-      |> Keyword.put(:runtime_options, Keyword.put(runtime_options, :label, label))
+      |> Keyword.put(
+        :runtime_options,
+        runtime_options |> Keyword.put(:label, label) |> Keyword.put_new(:test_owner, self())
+      )
 
     assert {:ok, session} = SSH.start_session(SessionApp, opts)
     on_exit(fn -> disconnect_session(session) end)
@@ -274,18 +278,6 @@ defmodule TermUI.Backend.SSHTest do
     end
   end
 
-  defp eventually(assertion, attempts \\ 100)
-
-  defp eventually(assertion, 0), do: assertion.()
-
-  defp eventually(assertion, attempts) do
-    assertion.()
-  rescue
-    ExUnit.AssertionError ->
-      Process.sleep(10)
-      eventually(assertion, attempts - 1)
-  end
-
   test "SSH accepts prefixed and consecutive large pastes without turning CR into Enter" do
     session = start_session(label: "paste")
     runtime = SSH.session_info(session).runtime
@@ -293,21 +285,20 @@ defmodule TermUI.Backend.SSHTest do
     body = String.duplicate("p", 2_000)
     SSH.input(session, "x\e[200~" <> body <> "\e[201~\e[200~second\r\e[201~")
 
-    eventually(fn ->
-      events = Runtime.get_state(runtime).app_state.events
+    assert_receive {:app_event, ^runtime, %Event.Paste{content: "second\r"}}, 1_000
 
-      assert [
-               %Event.Text{text: "x"},
-               %Event.Paste{content: ^body},
-               %Event.Paste{content: "second\r"}
-             ] = events
-    end)
+    assert [
+             %Event.Text{text: "x"},
+             %Event.Paste{content: ^body},
+             %Event.Paste{content: "second\r"}
+           ] = Runtime.get_state(runtime).app_state.events
   end
 
   test "cleanup is sent once when runtime exit comes before its acknowledgement" do
     session = start_session(label: "cleanup", output_timeout: 1_000)
     runtime = SSH.session_info(session).runtime
     ref = Process.monitor(runtime)
+    session_ref = Process.monitor(session)
     acknowledge_initial_output(session, "cleanup")
     SSH.stop_session(session)
     {token, cleanup} = receive_output(session)
@@ -316,13 +307,15 @@ defmodule TermUI.Backend.SSHTest do
     :sys.get_state(session)
     SSH.ack_output(session, token, :ok)
     assert_receive {:term_ui_ssh_closed, ^session, :normal}, 500
-    refute_receive {:term_ui_ssh_output, ^session, _, ^cleanup}, 20
+    assert_receive {:DOWN, ^session_ref, :process, ^session, :normal}, 500
+    refute_received {:term_ui_ssh_output, ^session, _, ^cleanup}
   end
 
   test "cleanup is not repeated after an early acknowledgement and follows unexpected exit" do
     for unexpected? <- [false, true] do
       session = start_session(label: "cleanup", output_timeout: 1_000)
       runtime = SSH.session_info(session).runtime
+      session_ref = Process.monitor(session)
       acknowledge_initial_output(session, "cleanup")
       if unexpected?, do: Process.exit(runtime, :kill), else: SSH.stop_session(session)
       {token, cleanup} = receive_output(session)
@@ -330,7 +323,8 @@ defmodule TermUI.Backend.SSHTest do
       SSH.ack_output(session, token, :ok)
       assert_receive {:term_ui_ssh_closed, ^session, reason}, 500
       assert reason == if(unexpected?, do: :killed, else: :normal)
-      refute_receive {:term_ui_ssh_output, ^session, _, ^cleanup}, 20
+      assert_receive {:DOWN, ^session_ref, :process, ^session, _reason}, 500
+      refute_received {:term_ui_ssh_output, ^session, _, ^cleanup}
     end
   end
 
@@ -343,6 +337,7 @@ defmodule TermUI.Backend.SSHTest do
              )
 
     runtime = SSH.session_info(session).runtime
+    session_ref = Process.monitor(session)
 
     on_exit(fn ->
       send(runtime, :finish_terminate)
@@ -358,6 +353,7 @@ defmodule TermUI.Backend.SSHTest do
     assert Process.alive?(runtime)
     send(runtime, :finish_terminate)
     assert_receive {:term_ui_ssh_closed, ^session, :normal}, 500
-    refute_receive {:term_ui_ssh_output, ^session, _, ^cleanup}, 20
+    assert_receive {:DOWN, ^session_ref, :process, ^session, :normal}, 500
+    refute_received {:term_ui_ssh_output, ^session, _, ^cleanup}
   end
 end

@@ -1,6 +1,9 @@
 defmodule TermUI.Backend.ManagerTest do
   use ExUnit.Case, async: true
 
+  # Backend failure tests log crash reports.
+  @moduletag :capture_log
+
   alias TermUI.Backend.Manager
   alias TermUI.{Clipboard, Event, Frame}
   alias TermUI.Terminal.SignalHandler
@@ -100,7 +103,7 @@ defmodule TermUI.Backend.ManagerTest do
       :ok
     end
 
-    defp input_reader(:reader), do: spawn_link(fn -> Process.sleep(:infinity) end)
+    defp input_reader(:reader), do: spawn_link(fn -> receive do: (:never -> :ok) end)
     defp input_reader(_mode), do: nil
 
     defp state_callback(%{mode: mode}, stage) when mode == {:invalid, stage}, do: :invalid
@@ -141,7 +144,7 @@ defmodule TermUI.Backend.ManagerTest do
                  size_poll_interval: 20
                )
 
-      refute_receive {:backend, :init, _pid}
+      refute_received {:backend, :init, _pid}
     after
       Process.flag(:trap_exit, previous)
     end
@@ -281,7 +284,7 @@ defmodule TermUI.Backend.ManagerTest do
     send(manager, :poll_size)
     send(manager, :terminal_resume)
     assert %{active?: false} = :sys.get_state(manager)
-    refute_receive :backend_resumed
+    refute_received :backend_resumed
 
     assert :ok = Manager.activate(manager)
     assert :ok = Manager.activate(manager)
@@ -305,7 +308,7 @@ defmodule TermUI.Backend.ManagerTest do
       send(manager, :terminal_resume)
       assert_receive {:backend_failed, {:backend, ExercisingBackend, :resume, _reason}}, 1_000
       assert %{active?: false} = :sys.get_state(manager)
-      refute_receive :backend_resumed
+      refute_received :backend_resumed
       assert :ok = Manager.close(manager, :normal)
     end
   end
@@ -344,8 +347,8 @@ defmodule TermUI.Backend.ManagerTest do
     for mode <- [:refresh_error, :refresh_invalid, :refresh_raise, :refresh_throw] do
       manager = start_exercising_manager(mode, size_poll_interval: 50)
       assert :ok = Manager.activate(manager)
+      # Manager.info/1 is handled after the earlier :poll_size message.
       send(manager, :poll_size)
-      Process.sleep(5)
       assert %{size: {4, 12}} = Manager.info(manager)
       assert :ok = Manager.close(manager, :normal)
     end

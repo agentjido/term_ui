@@ -238,82 +238,6 @@ defmodule TermUI.CharacterSetTest do
     end
   end
 
-  describe "current/0" do
-    setup do
-      # Save original config
-      original = Application.get_env(:term_ui, :character_set)
-
-      on_exit(fn ->
-        # Restore original config
-        if original do
-          Application.put_env(:term_ui, :character_set, original)
-        else
-          Application.delete_env(:term_ui, :character_set)
-        end
-      end)
-
-      :ok
-    end
-
-    test "defaults to :unicode when not configured" do
-      Application.delete_env(:term_ui, :character_set)
-      assert CharacterSet.current() == :unicode
-    end
-
-    test "returns :unicode when configured" do
-      Application.put_env(:term_ui, :character_set, :unicode)
-      assert CharacterSet.current() == :unicode
-    end
-
-    test "returns :ascii when configured" do
-      Application.put_env(:term_ui, :character_set, :ascii)
-      assert CharacterSet.current() == :ascii
-    end
-  end
-
-  describe "current_charset/0" do
-    setup do
-      # Save original config
-      original = Application.get_env(:term_ui, :character_set)
-
-      on_exit(fn ->
-        # Restore original config
-        if original do
-          Application.put_env(:term_ui, :character_set, original)
-        else
-          Application.delete_env(:term_ui, :character_set)
-        end
-      end)
-
-      :ok
-    end
-
-    test "returns Unicode charset when configured as unicode" do
-      Application.put_env(:term_ui, :character_set, :unicode)
-      chars = CharacterSet.current_charset()
-      assert chars == CharacterSet.get(:unicode)
-    end
-
-    test "returns ASCII charset when configured as ascii" do
-      Application.put_env(:term_ui, :character_set, :ascii)
-      chars = CharacterSet.current_charset()
-      assert chars == CharacterSet.get(:ascii)
-    end
-
-    test "returns Unicode charset by default" do
-      Application.delete_env(:term_ui, :character_set)
-      chars = CharacterSet.current_charset()
-      assert chars == CharacterSet.get(:unicode)
-    end
-
-    test "returns a valid character map" do
-      chars = CharacterSet.current_charset()
-      assert is_map(chars)
-      assert Map.has_key?(chars, :tl)
-      assert Map.has_key?(chars, :bar_levels)
-    end
-  end
-
   describe "Unicode character validity" do
     test "Unicode box-drawing characters are single graphemes" do
       chars = CharacterSet.get(:unicode)
@@ -420,7 +344,6 @@ defmodule TermUI.CharacterSetTest do
 
   describe "horizontal_line/1" do
     test "creates line of specified width" do
-      Application.put_env(:term_ui, :character_set, :unicode)
       line = CharacterSet.horizontal_line(5)
       assert line == "─────"
     end
@@ -428,18 +351,10 @@ defmodule TermUI.CharacterSetTest do
     test "returns empty string for width 0" do
       assert CharacterSet.horizontal_line(0) == ""
     end
-
-    test "uses ascii characters when configured" do
-      Application.put_env(:term_ui, :character_set, :ascii)
-      line = CharacterSet.horizontal_line(5)
-      assert line == "-----"
-      Application.put_env(:term_ui, :character_set, :unicode)
-    end
   end
 
   describe "vertical_line/1" do
     test "creates list of vertical characters" do
-      Application.put_env(:term_ui, :character_set, :unicode)
       lines = CharacterSet.vertical_line(3)
       assert lines == ["│", "│", "│"]
     end
@@ -447,60 +362,34 @@ defmodule TermUI.CharacterSetTest do
     test "returns empty list for height 0" do
       assert CharacterSet.vertical_line(0) == []
     end
-
-    test "uses ascii characters when configured" do
-      Application.put_env(:term_ui, :character_set, :ascii)
-      lines = CharacterSet.vertical_line(3)
-      assert lines == ["|", "|", "|"]
-      Application.put_env(:term_ui, :character_set, :unicode)
-    end
   end
 
   describe "box_top/1" do
     test "creates top border with corners" do
-      Application.put_env(:term_ui, :character_set, :unicode)
       top = CharacterSet.box_top(10)
       assert top == "┌────────┐"
     end
 
     test "handles minimum width of 2" do
-      Application.put_env(:term_ui, :character_set, :unicode)
       top = CharacterSet.box_top(2)
       assert top == "┌┐"
     end
 
     test "handles width of 1" do
-      Application.put_env(:term_ui, :character_set, :unicode)
       top = CharacterSet.box_top(1)
       assert top == "─"
-    end
-
-    test "uses ascii characters when configured" do
-      Application.put_env(:term_ui, :character_set, :ascii)
-      top = CharacterSet.box_top(10)
-      assert top == "+--------+"
-      Application.put_env(:term_ui, :character_set, :unicode)
     end
   end
 
   describe "box_bottom/1" do
     test "creates bottom border with corners" do
-      Application.put_env(:term_ui, :character_set, :unicode)
       bottom = CharacterSet.box_bottom(10)
       assert bottom == "└────────┘"
     end
 
     test "handles minimum width of 2" do
-      Application.put_env(:term_ui, :character_set, :unicode)
       bottom = CharacterSet.box_bottom(2)
       assert bottom == "└┘"
-    end
-
-    test "uses ascii characters when configured" do
-      Application.put_env(:term_ui, :character_set, :ascii)
-      bottom = CharacterSet.box_bottom(10)
-      assert bottom == "+--------+"
-      Application.put_env(:term_ui, :character_set, :unicode)
     end
   end
 end

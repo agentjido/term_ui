@@ -3,6 +3,7 @@ defmodule TermUI.TerminalOutputTest do
 
   import ExUnit.CaptureIO
 
+  alias TermUI.Backend.{Raw, TTY}
   alias TermUI.TerminalOutput
 
   setup do
@@ -114,6 +115,58 @@ defmodule TermUI.TerminalOutputTest do
   test "allows and removes an explicit per-process output override" do
     assert TerminalOutput.allow_current_process()
     assert TerminalOutput.disallow_current_process()
+  end
+
+  test "local cleanup reports all-failed output" do
+    case :file.open(~c"/dev/tty", [:write, :raw]) do
+      {:ok, fd} ->
+        :file.close(fd)
+        # The separate PTY probe covers the real TTY fallback on this path.
+        :ok
+
+      {:error, _} ->
+        leader = Process.group_leader()
+        stderr = Process.whereis(:standard_error)
+        rejecting = spawn(fn -> reject_io() end)
+
+        results =
+          try do
+            Process.group_leader(self(), rejecting)
+            if stderr, do: Process.unregister(:standard_error)
+            Process.register(rejecting, :standard_error)
+            helper = TerminalOutput.write_to_tty("cleanup")
+            tty = TTY.shutdown(%TTY{}, :normal)
+
+            raw =
+              Raw.shutdown(
+                %Raw{},
+                :normal
+              )
+
+            {helper, tty, raw}
+          after
+            Process.group_leader(self(), leader)
+
+            if Process.whereis(:standard_error) == rejecting,
+              do: Process.unregister(:standard_error)
+
+            if stderr, do: Process.register(stderr, :standard_error)
+            Process.exit(rejecting, :kill)
+          end
+
+        assert {{:error, _}, {:error, {:terminal_write_failed, _}},
+                {:error, {:cleanup_failed, failures}}} = results
+
+        assert Keyword.has_key?(failures, :output)
+    end
+  end
+
+  defp reject_io do
+    receive do
+      {:io_request, from, ref, _} ->
+        send(from, {:io_reply, ref, {:error, :closed}})
+        reject_io()
+    end
   end
 
   defp restore_application_env(key, nil), do: Application.delete_env(:term_ui, key)

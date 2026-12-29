@@ -1,5 +1,8 @@
 defmodule TermUI.RuntimeContractTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
+
+  # Application and backend failure tests log crash reports.
+  @moduletag :capture_log
 
   alias TermUI.{Clipboard, Command, Event, Frame, Runtime}
   alias TermUI.Test.DeterministicBackend
@@ -314,6 +317,8 @@ defmodule TermUI.RuntimeContractTest do
   test "many updates coalesce into bounded output and external shutdown draws the newest state" do
     {:ok, runtime} = start_counter(render_interval: 100)
     assert_receive {:backend, :draw, _initial}, 500
+    manager = Runtime.get_state(runtime).backend_manager
+    manager_ref = Process.monitor(manager)
 
     Enum.each(1..200, &Runtime.send_message(runtime, {:set, &1}))
     Runtime.shutdown(runtime)
@@ -321,7 +326,9 @@ defmodule TermUI.RuntimeContractTest do
     assert_receive {:backend, :draw, final}, 500
     assert Frame.row_text(final, 1) == "count=200           "
     assert_receive {:backend, :shutdown, :normal}, 500
-    refute_receive {:backend, :draw, _extra}, 150
+    # The backend runs in the manager, so its exit ends all draws.
+    assert_receive {:DOWN, ^manager_ref, :process, ^manager, _reason}, 500
+    refute_received {:backend, :draw, _extra}
   end
 
   test "draw and flush failures are useful and still clean the backend" do
@@ -477,12 +484,15 @@ defmodule TermUI.RuntimeContractTest do
   @tag requirement: "async worker exits stay out of handle_info"
   test "async worker exit signals stay out of the application handle_info/2" do
     for function <- [fn -> :completed end, fn -> raise "async failed" end] do
-      runtime = start_async_app(function)
+      {runtime, worker} = start_traced_async_app(function)
 
       assert_receive {:async_complete, _result}, 500
-      refute_receive {:application_info, _message}, 100
+      assert_receive {:trace, ^runtime, :receive, {:EXIT, ^worker, _reason}}, 500
+      :erlang.trace(runtime, false, [:receive])
+      # The runtime handles the worker exit before this later message.
       send(runtime, :external)
       assert_receive {:application_info, :external}, 500
+      refute_received {:application_info, _message}
       Runtime.shutdown(runtime)
     end
   end
@@ -558,7 +568,7 @@ defmodule TermUI.RuntimeContractTest do
     assert {:error, {:invalid_option, :root, :missing}} = Runtime.run([])
     assert {:error, {:application, :callbacks, {String, missing}}} = Runtime.run(root: String)
     assert {:event_to_msg, 2} in missing
-    refute_receive {:backend, :init, _manager}
+    refute_received {:backend, :init, _manager}
   end
 
   test "invalid application outputs fail with structured errors and cleanup" do
@@ -635,8 +645,12 @@ defmodule TermUI.RuntimeContractTest do
     assert_receive {:async_worker, worker}, 500
     assert Process.alive?(worker)
     worker_ref = monitor_async_worker(worker)
+    manager = Runtime.get_state(runtime).backend_manager
+    manager_ref = Process.monitor(manager)
     Process.exit(runtime, :kill)
     assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 500
+    # The manager logs its exit, so wait for it while this test captures logs.
+    assert_receive {:DOWN, ^manager_ref, :process, ^manager, :killed}, 500
   end
 
   defp monitor_async_worker(worker) do
@@ -1120,6 +1134,25 @@ defmodule TermUI.RuntimeContractTest do
     runtime
   end
 
+  # Holds the async worker until the runtime is traced, so a test can wait for its exit.
+  defp start_traced_async_app(async_function) do
+    owner = self()
+
+    runtime =
+      start_async_app(fn ->
+        send(owner, {:async_worker, self()})
+
+        receive do
+          :run -> async_function.()
+        end
+      end)
+
+    assert_receive {:async_worker, worker}, 500
+    :erlang.trace(runtime, true, [:receive])
+    send(worker, :run)
+    {runtime, worker}
+  end
+
   test "async direct normal exits and caught exits each map exactly one error" do
     for {function, expected} <- [
           {fn -> :returned end, {:ok, :returned}},
@@ -1128,7 +1161,7 @@ defmodule TermUI.RuntimeContractTest do
           {fn -> exit(:normal) end, :caught_normal},
           {fn -> Process.exit(self(), :shutdown) end, {:error, {:exit, :shutdown, []}}}
         ] do
-      runtime = start_async_app(function)
+      {runtime, worker} = start_traced_async_app(function)
 
       if expected == :caught_normal do
         assert_receive {:async_complete, {:error, {:exit, :normal, [_ | _]}}}, 500
@@ -1136,8 +1169,11 @@ defmodule TermUI.RuntimeContractTest do
         assert_receive {:async_complete, ^expected}, 500
       end
 
-      refute_receive {:async_complete, _}, 20
+      # The worker's link exit is its last signal to the runtime.
+      assert_receive {:trace, ^runtime, :receive, {:EXIT, ^worker, _reason}}, 500
+      :erlang.trace(runtime, false, [:receive])
       assert Runtime.get_state(runtime).async_tasks == %{}
+      refute_received {:async_complete, _}
       Runtime.shutdown(runtime)
     end
   end

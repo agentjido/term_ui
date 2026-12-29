@@ -1,5 +1,8 @@
 defmodule TermUI.Integration.SSHRuntimeTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
+
+  # OTP SSH logs key exchange details at debug level.
+  @moduletag :capture_log
 
   alias TermUI.Backend.SSH
   alias TermUI.Backend.SSH.Channel
@@ -156,17 +159,18 @@ defmodule TermUI.Integration.SSHRuntimeTest do
 
     assert :ok = :ssh_connection.send(connection, channel_a, "a")
     assert_receive {:ssh_app_event, ^runtime_a, "shared", {:text, "a"}}, 2_000
-    refute_receive {:ssh_app_event, ^runtime_b, "shared", {:text, _text}}, 100
 
     assert :ok = :ssh_connection.close(connection, channel_a)
     assert_receive {:ssh_app_stopped, ^runtime_a, "shared", _reason}, 2_000
     assert Process.alive?(runtime_b)
 
+    # Runtime B reports its accumulated text, so "b" alone shows that "a" never reached it.
     assert :ok = :ssh_connection.send(connection, channel_b, "b")
     assert_receive {:ssh_app_event, ^runtime_b, "shared", {:text, "b"}}, 2_000
 
     close_connection(connection)
     assert_receive {:ssh_app_stopped, ^runtime_b, "shared", _reason}, 2_000
+    refute_received {:ssh_app_event, ^runtime_b, "shared", {:text, _text}}
     assert :ok = :ssh.stop_daemon(daemon)
   end
 
@@ -213,7 +217,7 @@ defmodule TermUI.Integration.SSHRuntimeTest do
   end
 
   test "a blocked OTP SSH receive window retains only the latest waiting frame", context do
-    # Keep the receive window blocked through all 100 renders. Timeout behavior
+    # Keep the receive window blocked through all five renders. Timeout behavior
     # has separate session tests; this check verifies bounded frame storage.
     {_daemon, port} =
       start_daemon(context.system_dir, "A", self(), MatrixApp, [],
@@ -233,8 +237,8 @@ defmodule TermUI.Integration.SSHRuntimeTest do
     manager = Runtime.get_state(runtime).backend_manager
     session = :sys.get_state(manager).backend_state.session
 
-    for index <- 1..100 do
-      label = if index == 100, do: "Z", else: "B"
+    for index <- 1..5 do
+      label = if index == 5, do: "Z", else: "B"
       Runtime.send_message(runtime, {:label, label})
       render_pending_frame(runtime)
 

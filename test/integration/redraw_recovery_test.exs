@@ -1,5 +1,5 @@
 defmodule TermUI.Integration.RedrawRecoveryTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias TermUI.Backend.{Manager, Raw, TTY}
   alias TermUI.{Event, Frame, Runtime, Style}
@@ -150,7 +150,9 @@ defmodule TermUI.Integration.RedrawRecoveryTest do
                Raw.poll_event(next, 1_000)
 
       assert next.input_buffer == ""
-      Raw.shutdown(next, :normal)
+      # Leaving raw mode would start an interactive shell in the test VM and replace
+      # its standard IO. The PTY platform test covers that exit in a real terminal.
+      Raw.shutdown(%{next | raw_mode_session: nil}, :normal)
     after
       Process.group_leader(self(), previous)
       StringIO.close(device)

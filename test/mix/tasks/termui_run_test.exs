@@ -11,7 +11,7 @@ defmodule TermUI.TaskFixture do
 end
 
 defmodule Mix.Tasks.Termui.RunTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias Mix.Tasks.Termui.Run
 

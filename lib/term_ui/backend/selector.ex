@@ -7,7 +7,7 @@ defmodule TermUI.Backend.Selector do
 
   # OTP types start_interactive/1 as :ok, but it also returns runtime errors
   # such as :already_started. This function must handle those results.
-  @dialyzer {:nowarn_function, attempt_raw_mode: 0}
+  @dialyzer {:nowarn_function, attempt_raw_mode: 1}
 
   @typedoc """
   Result of backend selection.
@@ -124,10 +124,11 @@ defmodule TermUI.Backend.Selector do
 
   # Private implementation functions
 
+  # The options are passed to RawMode.enter/1, so tests can replace the shell call.
   @doc false
-  @spec try_raw_mode() :: {:raw, raw_state()} | {:tty, capabilities()}
-  def try_raw_mode do
-    attempt_raw_mode()
+  @spec try_raw_mode([RawMode.option()]) :: {:raw, raw_state()} | {:tty, capabilities()}
+  def try_raw_mode(opts \\ []) do
+    attempt_raw_mode(opts)
   rescue
     # Handle pre-OTP 28 systems where :shell.start_interactive/1 doesn't exist
     UndefinedFunctionError ->
@@ -137,9 +138,9 @@ defmodule TermUI.Backend.Selector do
   # Attempts to start raw mode using OTP 28's shell.start_interactive/1
   # This is separated to allow testing the rescue path
   @doc false
-  @spec attempt_raw_mode() :: {:raw, raw_state()} | {:tty, capabilities()}
-  def attempt_raw_mode do
-    case RawMode.enter() do
+  @spec attempt_raw_mode([RawMode.option()]) :: {:raw, raw_state()} | {:tty, capabilities()}
+  def attempt_raw_mode(opts \\ []) do
+    case RawMode.enter(opts) do
       {:ok, session} ->
         {:raw, %{raw_mode_started: true, raw_mode_session: session}}
 

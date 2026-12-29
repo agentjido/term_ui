@@ -18,6 +18,8 @@ defmodule TermUI.MixProject do
       ],
       compilers: tty_nif_compilers(),
       make_targets: ["all"],
+      # Keep a no-op native build quiet.
+      make_args: ["-s"],
       make_clean: ["clean"],
 
       # Hex package

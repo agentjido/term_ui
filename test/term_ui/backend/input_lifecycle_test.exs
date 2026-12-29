@@ -93,13 +93,20 @@ defmodule TermUI.Backend.InputLifecycleTest do
 
     assert {:ok, cached_reader} =
              InputReader.start_link(fn ->
-               send(owner, :cached_read)
-               {:ok, "x"}
+               send(owner, {:cached_read, self()})
+
+               receive do
+                 :read -> {:ok, "x"}
+               end
              end)
 
-    assert_receive :cached_read
-    Process.sleep(5)
-    assert {:ok, "x"} = InputReader.take(cached_reader, 10)
+    # Take the result only after it is queued for the reader, so it is cached.
+    assert_receive {:cached_read, cached_worker}
+    :erlang.trace(cached_reader, true, [:receive])
+    send(cached_worker, :read)
+    assert_receive {:trace, ^cached_reader, :receive, {:input_result, ^cached_worker, _}}
+    :erlang.trace(cached_reader, false, [:receive])
+    assert {:ok, "x"} = InputReader.take(cached_reader, 0)
     assert :ok = InputReader.stop(cached_reader)
 
     assert {:ok, waiting_reader} =
@@ -123,7 +130,7 @@ defmodule TermUI.Backend.InputLifecycleTest do
   end
 
   test "input reader replies after a finite waiter timeout" do
-    assert {:ok, reader} = InputReader.start_link(fn -> Process.sleep(:infinity) end)
+    assert {:ok, reader} = InputReader.start_link(fn -> receive do: (:never -> :ok) end)
     assert :timeout = InputReader.take(reader, 10)
     assert :ok = InputReader.stop(reader)
   end

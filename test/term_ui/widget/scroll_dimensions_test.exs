@@ -1,5 +1,5 @@
 defmodule TermUI.Widget.ScrollDimensionsTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias TermUI.{Event, Frame, Widget}
   alias TermUI.Widget.{LogViewer, Router, Stream, StreamWidget, TextInput, Viewport}

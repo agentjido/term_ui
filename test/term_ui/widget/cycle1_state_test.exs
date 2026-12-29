@@ -440,9 +440,11 @@ defmodule TermUI.Widget.Cycle1StateTest do
       assert tl(rows(DiffViewer.view(up, {30, 5}))) ==
                Enum.take(rows(DiffViewer.view(at_end, {30, 5})), 4)
 
+      # Press Down until one more press no longer scrolls, which shows the end clamp.
       down =
-        Enum.reduce(1..100, state, fn _, acc ->
-          Widget.update(DiffViewer, Event.key(:down), acc, {30, 5}) |> elem(0)
+        Enum.reduce_while(1..100, state, fn _, acc ->
+          {next, _} = Widget.update(DiffViewer, Event.key(:down), acc, {30, 5})
+          if next.scroll == acc.scroll, do: {:halt, next}, else: {:cont, next}
         end)
 
       {one_up, _} = Widget.update(DiffViewer, Event.key(:up), down, {30, 5})

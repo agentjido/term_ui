@@ -82,7 +82,8 @@ defmodule TermUI.TerminalSession.ServerTest do
       assert %{output_queue: %{in_flight: 1, pending_frames: 1}} = TerminalSession.info(session)
     end
 
-    refute_receive {:term_ui_terminal_frame, ^session, _sequence, _frame, _metadata}, 20
+    # Frames for the messages above arrive before the info replies.
+    refute_received {:term_ui_terminal_frame, ^session, _sequence, _frame, _metadata}
     assert {:error, :future_acknowledgement} = TerminalSession.acknowledge(session, first + 1)
     assert :ok = TerminalSession.acknowledge(session, first)
     {second, latest, _metadata} = frame(session)

@@ -1,5 +1,5 @@
 defmodule TermUI.Integration.ColorUpdateTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias TermUI.Backend.{Raw, TTY}
   alias TermUI.{Frame, Runtime, Style}

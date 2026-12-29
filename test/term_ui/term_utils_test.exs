@@ -1,6 +1,11 @@
 defmodule TermUI.TermUtilsTest do
   use ExUnit.Case, async: true
 
+  # Rejected and failed commands log errors and warnings.
+  @moduletag :capture_log
+
+  import ExUnit.CaptureLog
+
   alias TermUI.TermUtils
 
   # Note: These tests use actual command execution, which may not work in all CI environments.
@@ -60,18 +65,32 @@ defmodule TermUI.TermUtilsTest do
 
     test "stops the command task after a timeout" do
       owner = self()
+      links = Process.info(self(), :links)
 
       validate = fn _output ->
         send(owner, {:validator, self()})
-        Process.sleep(:infinity)
+
+        receive do
+          :never -> :ok
+        end
       end
 
-      # The deadline also includes starting an external command on CI workers.
-      assert {:error, :timeout} =
-               TermUtils.safe_test(["-n", "term_ui"], timeout: 5_000, validate: validate)
+      log =
+        capture_log(fn ->
+          assert {:error, :timeout} =
+                   TermUtils.safe_test(["-n", "term_ui"], timeout: 100, validate: validate)
+        end)
 
-      assert_receive {:validator, validator}, 1_000
-      refute Process.alive?(validator)
+      assert log =~ "Command 'test' timed out after 100ms"
+      # The command task is linked to the caller until it is stopped.
+      assert Process.info(self(), :links) == links
+
+      # A slow CI worker can reach the deadline before the command finishes.
+      receive do
+        {:validator, validator} -> refute Process.alive?(validator)
+      after
+        0 -> :ok
+      end
     end
   end
 

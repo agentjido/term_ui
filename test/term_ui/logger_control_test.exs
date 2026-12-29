@@ -39,7 +39,10 @@ defmodule TermUI.LoggerControlTest do
       spawn(fn ->
         token = LoggerControl.suspend()
         send(test_pid, {:suspended, token})
-        Process.sleep(:infinity)
+
+        receive do
+          :never -> :ok
+        end
       end)
 
     assert_receive {:suspended, {_token_ref, watcher} = token}
@@ -48,9 +51,12 @@ defmodule TermUI.LoggerControlTest do
 
     assert Process.alive?(watcher)
     assert filter_present?()
+    watcher_ref = Process.monitor(watcher)
     Process.exit(owner, :kill)
 
-    refute_filter_present()
+    # The watcher releases the owner's token before it exits.
+    assert_receive {:DOWN, ^watcher_ref, :process, ^watcher, :normal}, @eventual_timeout
+    refute filter_present?()
   end
 
   test "runtime owns logger suppression for one full-screen session" do
@@ -65,28 +71,18 @@ defmodule TermUI.LoggerControlTest do
 
     assert_receive {:backend, :draw, _frame}, @eventual_timeout
     assert filter_present?()
+    {_token_ref, watcher} = Runtime.get_state(runtime).logger_token
+    watcher_ref = Process.monitor(watcher)
 
     Runtime.shutdown(runtime)
 
     assert_receive {:DOWN, ^runtime_ref, :process, ^runtime, :normal}, @eventual_timeout
-    refute_filter_present()
+    assert_receive {:DOWN, ^watcher_ref, :process, ^watcher, :normal}, @eventual_timeout
+    refute filter_present?()
   end
 
   defp filter_present? do
     {:ok, %{filters: filters}} = :logger.get_handler_config(:default)
     Enum.any?(filters, fn {id, _filter} -> id == @filter_id end)
-  end
-
-  defp refute_filter_present(attempts \\ 20)
-
-  defp refute_filter_present(0), do: refute(filter_present?())
-
-  defp refute_filter_present(attempts) do
-    if filter_present?() do
-      Process.sleep(5)
-      refute_filter_present(attempts - 1)
-    else
-      refute filter_present?()
-    end
   end
 end

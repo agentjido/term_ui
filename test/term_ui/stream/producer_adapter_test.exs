@@ -11,8 +11,8 @@ defmodule TermUI.Stream.ProducerAdapterTest do
     assert_receive {:term_ui_stream, ^adapter, first_ref, [1, 2]}
 
     assert :ok = ProducerAdapter.push_many(adapter, [3, 4, 5, 6])
-    refute_receive {:term_ui_stream, ^adapter, _reference, _items}
 
+    # Any batch sent for the push arrives before this reply.
     assert ProducerAdapter.stats(adapter) == %{
              buffered: 2,
              in_flight: 2,
@@ -25,6 +25,7 @@ defmodule TermUI.Stream.ProducerAdapterTest do
              rejected: 0
            }
 
+    refute_received {:term_ui_stream, ^adapter, _reference, _items}
     assert {:error, :unknown_batch} = ProducerAdapter.ack(adapter, make_ref())
     assert :ok = ProducerAdapter.ack(adapter, first_ref)
     assert_receive {:term_ui_stream, ^adapter, second_ref, [5, 6]}
@@ -43,7 +44,7 @@ defmodule TermUI.Stream.ProducerAdapterTest do
     assert :ok = ProducerAdapter.pause(adapter)
     assert :ok = ProducerAdapter.push_many(adapter, [1, 2, 3, 4])
     assert ProducerAdapter.stats(adapter).dropped == 2
-    refute_receive {:term_ui_stream, ^adapter, _reference, _items}
+    refute_received {:term_ui_stream, ^adapter, _reference, _items}
 
     assert :ok = ProducerAdapter.resume(adapter)
     assert_receive {:term_ui_stream, ^adapter, reference, [1, 2]}
@@ -61,7 +62,7 @@ defmodule TermUI.Stream.ProducerAdapterTest do
 
   test "producer failure becomes application data" do
     assert {:ok, adapter} = ProducerAdapter.start_link(consumer: self(), tag: :assistant_tokens)
-    producer = spawn(fn -> Process.sleep(:infinity) end)
+    producer = spawn(fn -> receive do: (:never -> :ok) end)
 
     assert :ok = ProducerAdapter.monitor_producer(adapter, producer)
     Process.exit(producer, :source_failed)
