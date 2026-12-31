@@ -1,24 +1,87 @@
 name: CI
-
 on:
   pull_request:
   merge_group:
   push:
-    branches:
-      - main
-      - "release/**"
+    branches: ['**']
 
+permissions: {}
+env:
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  actions: read
-  contents: read
-
 jobs:
+  wake:
+    name: Wake
+    permissions:
+      statuses: read
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      route: ${{ steps.route.outputs.route }}
+    steps:
+      - id: route
+        name: Select a runner before starting work
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          route=hosted
+          key="$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT ready $GITHUB_SHA"
+          target="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          for _ in {1..16}; do
+            state=$(timeout 5s gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" |
+              jq -r --arg key "$key" --arg target "$target" '
+                [.[] | select(.creator.id == 84222 and .context == "kiln/term_ui/ready" and
+                  .description == $key and .target_url == $target)][0].state // "wait"') || state='wait'
+            if [[ "$state" == success ]]; then route=kiln; break; fi
+            sleep 2
+          done
+          echo "route=$route" >> "$GITHUB_OUTPUT"
+  kiln:
+    name: ${{ needs.wake.outputs.route == 'kiln' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'CI' || 'Kiln' }}
+    needs: wake
+    if: needs.wake.outputs.route == 'kiln' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: agentjido/github-actions/.github/workflows/kiln-matrix.yml@93a3fa3a0ce660ec2d4a988f7d318a558837d4df
+    with:
+      checks: &checks |-
+        [
+        {"role": "compile", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "test", "command": "mix compile --warnings-as-errors", "check_name": "Compile"},
+        {"role": "test-28-118", "otp": "28.5.0.11", "elixir": "1.18.4-otp-27", "env": "test", "command": "mix coveralls --warnings-as-errors", "check_name": "Test / 28 - 1.18.4"},
+        {"role": "test-28-119", "otp": "28.5.0.11", "elixir": "1.19.7-otp-28", "env": "test", "command": "mix coveralls --warnings-as-errors", "check_name": "Test / 28 - 1.19"},
+        {"role": "test-28-120", "otp": "28.5.0.11", "elixir": "1.20.5-otp-28", "env": "test", "command": "mix coveralls --warnings-as-errors", "check_name": "Test / 28 - 1.20"},
+        {"role": "test-29-120", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "test", "command": "mix coveralls --warnings-as-errors", "check_name": "Test / 29 - 1.20"},
+        {"role": "format", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "if [[ \"$GITHUB_EVENT_NAME\" == pull_request ]]; then\n  git fetch --no-tags --depth=2 origin \"$GITHUB_SHA\"\n  if jq -e '(.pull_request.head.ref | startswith(\"release/\")) or (.pull_request.title | startswith(\"chore(release):\"))' \"$GITHUB_EVENT_PATH\" >/dev/null; then\n    git diff HEAD^1 HEAD -- CHANGELOG.md > \"$RUNNER_TEMP/changelog.diff\"\n    if grep -qE '^\\+## \\[Unreleased\\]' \"$RUNNER_TEMP/changelog.diff\"; then exit 1; fi\n  else\n    git diff --exit-code HEAD^1 HEAD -- CHANGELOG.md\n  fi\nfi\nmix do format --check-formatted, xref graph --format cycles --fail-above 0", "check_name": "Quality / Format"},
+        {"role": "credo", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mix credo --strict", "check_name": "Quality / Credo"},
+        {"role": "audit", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mix hex.audit", "check_name": "Quality / Audit"},
+        {"role": "unused-deps", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mix deps.unlock --check-unused", "check_name": "Quality / Unused Deps"},
+        {"role": "docs", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mix docs --warnings-as-errors -f html -f markdown\nmix doctor --raise", "check_name": "Quality / Docs"},
+        {"role": "hex-package-dry-run", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "HEX_API_KEY=dry-run mix hex.publish --dry-run --yes", "check_name": "Quality / Hex Package Dry Run"},
+        {"role": "dialyzer", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mix dialyzer", "check_name": "Quality / Dialyzer"},
+        {"role": "contracts", "otp": "29.2.1", "elixir": "1.20.5-otp-29", "env": "dev", "command": "mix compile --warnings-as-errors\nmix plumbline", "check_name": "Plumbline"}
+        ]
+
+  sandbox:
+    name: ${{ needs.wake.outputs.route == 'kiln' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') && 'CI' || 'Sandbox' }}
+    needs: wake
+    if: needs.wake.outputs.route == 'kiln' && !(github.event_name == 'push' && github.ref == 'refs/heads/main')
+    permissions:
+      contents: read
+    uses: agentjido/github-actions/.github/workflows/kiln-matrix-sandbox.yml@93a3fa3a0ce660ec2d4a988f7d318a558837d4df
+    with:
+      checks: *checks
+
   ci:
     name: CI
+    needs: wake
+    if: "!cancelled() && needs.wake.outputs.route != 'kiln'"
+    permissions:
+      contents: read
+      actions: read
     uses: agentjido/github-actions/.github/workflows/jido-ci.yml@fa16d77ff51210b52c1c283e96875eb9d5ca668c # v5
     with:
       test_matrix: '[{"otp":"28","elixir":"1.18.4"},{"otp":"28","elixir":"1.19"},{"otp":"28","elixir":"1.20"},{"otp":"29","elixir":"1.20"}]'
@@ -27,11 +90,53 @@ jobs:
       test_command: mix coveralls --warnings-as-errors
       changelog_guard_mode: ${{ (startsWith(github.head_ref, 'release/') || startsWith(github.event.pull_request.title, 'chore(release):')) && 'no_unreleased' || 'no_changes' }}
 
+  summary:
+    name: Summary
+    permissions:
+      statuses: read
+    if: always()
+    needs: [wake, kiln, sandbox, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Require one successful route and verified cleanup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROUTE: ${{ needs.wake.outputs.route }}
+          MANAGED: ${{ needs.kiln.result }}
+          SANDBOX: ${{ needs.sandbox.result }}
+          HOSTED: ${{ needs.ci.result }}
+        run: |
+          if [[ "$ROUTE" != kiln ]]; then
+            [[ "$HOSTED" == success && "$MANAGED" == skipped && "$SANDBOX" == skipped ]] || exit 1
+            echo 'Hosted CI passed' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$HOSTED" == skipped ]] || exit 1
+          key="$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT cleanup $GITHUB_SHA"
+          target="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          for _ in {1..40}; do
+            state=$(timeout 5s gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" |
+              jq -r --arg key "$key" --arg target "$target" '
+                [.[] | select(.creator.id == 84222 and .context == "kiln/term_ui/cleanup" and
+                  .description == $key and .target_url == $target)][0].state // "wait"') || state='wait'
+            case "$state" in
+              success) [[ "$MANAGED/$SANDBOX" == success/skipped || "$MANAGED/$SANDBOX" == skipped/success ]] || exit 1; echo 'All Kiln jobs passed and all runners and forks were removed.' >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+              failure) exit 1 ;;
+            esac
+            sleep 3
+          done
+          exit 1
+
   acceptance:
     name: Acceptance specifications
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: "29"
@@ -43,6 +148,8 @@ jobs:
 
   tty-nif-policy:
     name: TTY NIF (${{ matrix.mode }}, OTP ${{ matrix.otp }}, Elixir ${{ matrix.elixir }})
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -61,6 +168,8 @@ jobs:
       TERM_UI_TTY_NIF: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: ${{ matrix.otp }}
@@ -82,7 +191,11 @@ jobs:
         run: mix test --warnings-as-errors
 
   plumbline:
+    needs: wake
+    if: "!cancelled() && needs.wake.outputs.route != 'kiln'"
     name: Plumbline
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -93,7 +206,8 @@ jobs:
         with:
           otp-version: "29"
           elixir-version: "1.20"
-      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |
             deps
@@ -106,6 +220,8 @@ jobs:
 
   examples:
     name: Example (${{ matrix.directory }})
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -113,6 +229,8 @@ jobs:
         directory: [iex_counter, showcase]
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: "29"
@@ -127,11 +245,15 @@ jobs:
 
   web-browser:
     name: Web browser (Chromium)
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     env:
       TERM_UI_TTY_NIF: disabled
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: "29"
@@ -139,8 +261,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: examples/web/package-lock.json
+          package-manager-cache: false
       - name: Compile, audit, and test the web host
         working-directory: examples/web
         run: |
@@ -160,6 +281,8 @@ jobs:
 
   ghostty:
     name: Ghostty (${{ matrix.name }})
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -179,6 +302,8 @@ jobs:
       TERM: xterm-256color
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: "28"
@@ -206,8 +331,7 @@ jobs:
         if: matrix.browser
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: examples/web/package-lock.json
+          package-manager-cache: false
       - name: Test the shared browser renderer with a real shell and Vim
         if: matrix.browser
         run: |
@@ -220,6 +344,8 @@ jobs:
 
   platform:
     name: Platform (${{ matrix.name }}, NIF ${{ matrix.mode }})
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -241,6 +367,8 @@ jobs:
       TERM_UI_TTY_NIF: ${{ matrix.mode }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         if: runner.os == 'Windows' && matrix.mode == 'source'
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -267,19 +395,21 @@ jobs:
   required-checks:
     name: Required checks
     if: always()
-    needs: [ci, tty-nif-policy, platform, examples, acceptance, web-browser, ghostty, plumbline]
+    needs: [wake, summary, tty-nif-policy, platform, examples, acceptance, web-browser, ghostty, plumbline]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - name: Require all CI jobs to pass
         env:
-          SHARED_CI_RESULT: ${{ needs.ci.result }}
+          SHARED_CI_RESULT: ${{ needs.summary.result }}
           TTY_POLICY_RESULT: ${{ needs.tty-nif-policy.result }}
           PLATFORM_RESULT: ${{ needs.platform.result }}
           EXAMPLES_RESULT: ${{ needs.examples.result }}
           ACCEPTANCE_RESULT: ${{ needs.acceptance.result }}
           WEB_BROWSER_RESULT: ${{ needs.web-browser.result }}
           GHOSTTY_RESULT: ${{ needs.ghostty.result }}
-          PLUMBLINE_RESULT: ${{ needs.plumbline.result }}
+          PLUMBLINE_RESULT: ${{ needs.wake.outputs.route == 'kiln' && needs.summary.result || needs.plumbline.result }}
         run: |
           for result in "$SHARED_CI_RESULT" "$TTY_POLICY_RESULT" "$PLATFORM_RESULT" "$EXAMPLES_RESULT" "$ACCEPTANCE_RESULT" "$WEB_BROWSER_RESULT" "$GHOSTTY_RESULT" "$PLUMBLINE_RESULT"; do
             if [ "$result" != "success" ]; then
