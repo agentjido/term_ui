@@ -129,7 +129,7 @@ defmodule TermUI.MixProject do
   defp deps do
     [
       # Markdown parsing
-      {:mdex, "~> 0.15.0"},
+      {:mdex, "~> 0.15.4"},
 
       # Public boundary data schemas and struct definitions
       {:zoi, "~> 0.19.0 or ~> 0.20.0"},

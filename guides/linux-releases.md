@@ -28,17 +28,31 @@ Build elsewhere, then transfer the release archive. The archive includes ERTS.
 ## Prepare the application
 
 Use a clean checkout of the application and its committed `mix.lock`.
-Add the Rustler build dependency to the application's `deps/0`:
+Add the Rustler build dependency to the application's `deps/0`, and configure
+the release in `project/0`. Use the same release name as the build argument.
+For an application named `my_app`, `mix.exs` contains:
 
 ```elixir
-{:rustler, "~> 0.38.0", runtime: false}
-```
+defmodule MyApp.MixProject do
+  use Mix.Project
 
-In `project/0`, also configure the release. Use the same name as the build
-argument. For example, add this entry to the project keyword list:
+  def project do
+    [
+      app: :my_app,
+      version: "0.1.0",
+      elixir: "~> 1.18",
+      deps: deps(),
+      releases: [my_app: [include_erts: true]]
+    ]
+  end
 
-```elixir
-releases: [my_app: [include_erts: true]]
+  defp deps do
+    [
+      {:term_ui, "== 2.0.0-rc.2"},
+      {:rustler, "~> 0.38.0", runtime: false}
+    ]
+  end
+end
 ```
 
 Run `mix deps.get` and commit the resulting application lockfile. Rustler is

@@ -83,6 +83,8 @@ root = TermUI.Layout.new({100, 30})
     TermUI.Layout.bounded(:fill, min: 30)
   ])
 
+label_width = TermUI.DisplayWidth.width("Repository")
+
 cells =
   TermUI.Layout.grid(main, 4,
     column_tracks: [TermUI.Layout.content(label_width, max: 20), :fill],
